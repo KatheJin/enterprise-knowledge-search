@@ -55,8 +55,8 @@ PostgreSQL hashes the two canonical UTF-8 strings supplied by the trusted serial
 
 ### Write and replay transaction
 
-1. `CanonicalWriteService.ingest` admits a single trusted import action. Begin READ COMMITTED, verify the database and bind identity and corpus. [The database function](../../migrations/sql/0002_write.sql) checks import authority again.
-2. Take transaction advisory locks in order on the tenant event key, then tenant/source/external identity. Lock the existing document row for update. Require import permission for every associated corpus, including inactive links. Reject tombstones.
+1. `CanonicalWriteService.ingest` admits a single trusted import action. Begin READ COMMITTED, verify the database and bind identity and corpus. [The database function](../../migrations/sql/0003_reauthorize.sql) checks import authority again.
+2. Take transaction advisory locks in order on the tenant event key, then tenant/source/external identity. Lock the existing document and its associations, then lock the actor, membership and affected grants for share. Recheck the current target and all linked permissions in a fresh statement after the waits. Require import permission for every associated corpus, including inactive links. Reject tombstones.
 3. A replay must match the document, corpus, release, both version digests and nullable raw digest. Return the original revision without rewinding the current pointer or reactivating a detached link. On conflict roll back with `EK001` and emit a redacted warning.
 4. For a new event compare both digests with the current revision. Reuse it on equality. Otherwise append revision 1 or current + 1 and point to it. A reversion appends history. Distinct identities may share hashes.
 5. Attach or reactivate the requested association, insert one observation and commit. Any error, including a deferred FK failure, rolls back the entire unit. Independent writers serialize in database lock order. A caller can retry the same event after a transient failure.

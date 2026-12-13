@@ -54,6 +54,12 @@ Let T be the successful primary commit that removes a grant or membership, appli
 3. Batch the final authorization with the protected read where possible. Handle each new page, tool call and retry as a new admission. If a result cache exists, cache candidate IDs under scoped keys and reauthorize before use. Avoid shared response caches and positive decisions in tokens.
 4. Recheck at sensitive boundaries for requests already in flight. A revocation can race the last check and a network write. Cancel remaining work when denial is observed. Previously delivered bytes, client copies, model context already sent and external logs cannot be recalled. Restrict such transfers in advance.
 
+### Waiting writers
+
+Revision `0003_reauthorize` requires READ COMMITTED for import, detach and grant changes. Keep the initial admission check. After acquiring the operation's locks, the [volatile database functions](https://www.postgresql.org/docs/16/xfunc-volatility.html) run a fresh authorization statement before mutation. A revocation committed while awaiting the event, document or association must be visible at that check. Import checks the target even for a new identity or a new link, plus every prior link. Share locks on the relevant principal, membership and grants last through commit. Grant management serializes policy edits on the tenant row and checks the manager again.
+
+If a writer already holds the conflicting policy lock, a revocation can wait for that writer to finish. There is no guarantee that a revocation request cancels a transaction already in progress. The new-request guarantee begins at the revocation commit. The [regression tests](../../tests/application/test_lock_revocation.py) observe [actual blocking PIDs](https://www.postgresql.org/docs/16/functions-info.html) before committing revocation on another connection. Only permission denial passes. Lock timeouts and partial writes fail the tests.
+
 ## PostgreSQL defense in depth
 
 - Separate a non-login schema owner, a restricted migration identity, API and worker roles, and a constrained policy writer. Runtime roles must be non-owner, non-superuser, without `BYPASSRLS`, ownership membership or DDL. Grant only necessary table and operation privileges. Keep maintenance authority out of application pools.
