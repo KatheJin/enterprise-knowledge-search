@@ -1,0 +1,22 @@
+{
+  "name": "eks-library",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outdir=dist --target=es2022 --legal-comments=linked",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "1.91.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0",
+    "prettier": "3.10.2",
+    "typescript": "5.9.3"
+  }
+}

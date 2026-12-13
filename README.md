@@ -53,7 +53,7 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
-A minimal web UI will use the same API. [Phase 1.5](PLANS.md#phase-15--document-processing--local-knowledge-base) extends the shared platform to ordinary documents. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+The [React web client](docs/web-client.md) now uses the same API. [Phase 1.5](PLANS.md#phase-15--document-processing--local-knowledge-base) extends the shared platform to ordinary documents. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 

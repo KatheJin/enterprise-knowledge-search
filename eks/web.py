@@ -12,7 +12,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from eks.authorization import AccessDenied, AuthorizationService
@@ -21,7 +22,7 @@ from eks.local_library import BINDINGS, profile
 from eks.search import InvalidPage, SearchService
 from eks.search import Request as Search
 from eks.services import DocumentService
-from eks.settings import Settings
+from eks.settings import ROOT, Settings
 
 LOGIN = BINDINGS / "web_login"
 
@@ -199,3 +200,11 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
         )
 
     app.include_router(routes)
+
+    web_root = ROOT / "web"
+    if (web_root / "dist/main.js").is_file():
+        app.mount("/assets", StaticFiles(directory=web_root / "dist"), name="assets")
+
+        @app.get("/")
+        def home():
+            return FileResponse(web_root / "index.html")

@@ -1,0 +1,61 @@
+export type Corpus = {
+  id: string
+  name: string
+  kind: "benchmark" | "knowledge_base"
+  documents: number
+  covered: number
+  epoch: number
+  state: string
+  searchable: boolean
+}
+export type Hit = {
+  document_id: string
+  version_id: string
+  title: string | null
+  source_locator: string | null
+  score: number
+  excerpt: string
+}
+export type Page = { hits: Hit[]; cursor: string | null }
+export type Detail = Omit<Hit, "score" | "excerpt"> & { body: string; language: string | null }
+export type Session = { token: string; expires_in: number }
+
+export class Failure extends Error {
+  constructor(public status: number) {
+    super(
+      (
+        {
+          401: "Sign in again with your local access key.",
+          403: "Access is unavailable. Refresh your library to check permissions.",
+          422: "The request or page is no longer valid. Start a new search.",
+          429: "Too many sign-in attempts. Wait a minute and try again.",
+        } as Record<number, string>
+      )[status] ?? "The local service is unavailable. Try again.",
+    )
+  }
+}
+
+export async function request<T>(
+  path: string,
+  token?: string,
+  data?: object,
+  method?: string,
+): Promise<T> {
+  const response = await fetch("/api/v1/" + path, {
+    method: method ?? (data ? "POST" : "GET"),
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+    headers: {
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(data ? { "Content-Type": "application/json" } : {}),
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  })
+  if (!response.ok) throw new Failure(response.status)
+  return response.json()
+}
+
+export const message = (error: unknown) =>
+  (error instanceof Failure ? error : new Failure(0)).message

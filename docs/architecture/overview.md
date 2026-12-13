@@ -4,7 +4,7 @@
 
 ## Deployment and module boundaries
 
-The Python package separates FastAPI and settings from the internal [canonical store](data-model.md). `eks.canonical` defines the domain inputs and v1 serialization. `eks.models` maps PostgreSQL 16 relations. `eks.services` coordinates document, corpus and import actions through `eks.authorization` and `eks.repository`. Database sessions and target checks live in `eks.database`. Alembic owns DDL, policy definitions and atomic write functions. A future worker will use its own role and pool. The diagram shows the target design, including the planned worker and React/TypeScript client.
+The Python package separates FastAPI and settings from the internal [canonical store](data-model.md). `eks.canonical` defines the domain inputs and v1 serialization. `eks.models` maps PostgreSQL 16 relations. `eks.services` coordinates document, corpus and import actions through `eks.authorization` and `eks.repository`. Database sessions and target checks live in `eks.database`. Alembic owns DDL, policy definitions and atomic write functions. A future worker will use its own role and pool. The diagram shows the target design, including the planned worker and the implemented [React/TypeScript client](../web-client.md).
 
 ```mermaid
 flowchart TD
