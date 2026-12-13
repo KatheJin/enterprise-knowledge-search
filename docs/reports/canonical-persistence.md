@@ -1,6 +1,6 @@
 # Task 001B qualification
 
-Base [48085dd](https://github.com/KatheJin/enterprise-knowledge-search/commit/48085dd1347805cdeb8c01c5243dd2258aa99def) · [Draft PR #3](https://github.com/KatheJin/enterprise-knowledge-search/pull/3) · [Architecture and security decision under review](../adr/0005-canonical-persistence.md)
+Base [48085dd](https://github.com/KatheJin/enterprise-knowledge-search/commit/48085dd1347805cdeb8c01c5243dd2258aa99def) · [PR #3](https://github.com/KatheJin/enterprise-knowledge-search/pull/3) · [Accepted local decision](../adr/0005-canonical-persistence.md)
 
 ## Independent CI
 
@@ -31,7 +31,11 @@ Both databases initially reported `0001_foundation`. A transaction on the verifi
 
 Three simultaneous submissions of one event produced one observation and two replays. Three equal documents under distinct events produced one version and three observations. Different payloads under distinct keys advanced one document to revision three. Three competing payloads under one key yielded one success and two conflicts. Version, membership, deferred pointer, observation and application failures rolled back. Tests exercised separate revocation commits during an open reader transaction and reused one physical connection across both successful and aborted requests. All six concurrency, revocation and pool cases passed in three additional runs.
 
-Keep the PR in draft for review of [the proposed decision](../adr/0005-canonical-persistence.md). The local binding and trusted migration-login management path are restricted to this foundation. Authentication and delegated policy administration remain future work.
+### Review closure on 2026-12-14
+
+[ADR 0005](../adr/0005-canonical-persistence.md) is accepted for trusted local development. The evidence above records the original review baseline. [Application CI](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49121710736) and Windows passed 101 tests plus 7 subtests at `a86d8ca`. Seven new cases check post-lock authorization, including actual blocked database sessions, independent revocation commits, a disabled manager and stale transaction isolation. The [independent audit](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49121710674) also passed.
+
+Both existing databases advanced to `0003_reauthorize` and repeated the upgrade. After the host reserve recovered, the catalogs again confirmed eleven forced tables, fourteen policies, three runtime SELECT grants and zero direct domain write grants. Development was empty before Task 001C. Loopback live returned 200 throughout. Ready returned 503 offline and 200 against both databases. Windows availability ranged from 2.452 to 2.490 GiB at the smoke checks, guest availability from 5.357 to 5.362 GiB.
 
 ## Reproducing on the existing Windows project
 
@@ -70,7 +74,7 @@ foreach ($trial in 1..3) {
 Invoke-ProjectPython tools.smoke
 $env:EKS_ENVIRONMENT = 'development'
 Invoke-ProjectPython alembic current
-# Confirm the existing verified project is at 0001_foundation or 0002_canonical.
+# Confirm the existing verified project is at 0001_foundation, 0002_canonical or 0003_reauthorize.
 Invoke-ProjectPython alembic upgrade head
 Invoke-ProjectPython alembic upgrade head
 Invoke-ProjectPython alembic current

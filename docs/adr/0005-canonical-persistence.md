@@ -1,6 +1,8 @@
 # ADR 0005 — Canonical persistence and access
 
-**Status** Proposed for architecture and security review in Task 001B. Implements [identity](0002-identity-and-generations.md) and [live authorization](0003-live-authorization.md).
+**Status** Accepted on 2026-12-14 for trusted local development in [PR #3](https://github.com/KatheJin/enterprise-knowledge-search/pull/3). Implements [identity](0002-identity-and-generations.md) and [live authorization](0003-live-authorization.md).
+
+The owner approved the model and local trust boundaries after reviewing [08d22b8](https://github.com/KatheJin/enterprise-knowledge-search/commit/08d22b8c9b620c38833a903831865205b43fa65c). Forward revision `0003_reauthorize` closes the lock-wait review item. Recheck live authority after acquiring locks and before mutation. A writer already holding a conflicting grant lock can precede revocation. See the [in-flight limits](../security/threat-model.md#waiting-writers) and [qualification](../reports/canonical-persistence.md). External authorization, authentication, binding rotation and a dedicated policy writer remain open.
 
 ## Decision
 

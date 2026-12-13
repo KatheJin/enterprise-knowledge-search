@@ -1,6 +1,6 @@
 # Threat model and authorization contract
 
-**Accepted design, implementation under review.** Task 001B enforces the following internal operations on PostgreSQL 16. The HTTP surface remains health-only. Authentication, delegated administration, worker identities and retrieval surfaces are future work. See [role boundaries](../development.md) and [ADR 0005](../adr/0005-canonical-persistence.md).
+**Accepted for trusted local development.** Task 001B enforces the following internal operations on PostgreSQL 16. The HTTP surface remains health-only. Authentication, delegated administration, worker identities and retrieval surfaces are future work. See [role boundaries](../development.md) and [ADR 0005](../adr/0005-canonical-persistence.md).
 
 ## Current enforcement
 

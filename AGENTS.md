@@ -2,7 +2,7 @@
 
 ## Scope
 
-- Read [PLANS.md](PLANS.md) and the relevant [decisions](docs/adr/README.md) before changing a boundary. Phase 0 and the engineering foundation are accepted. The [canonical store](docs/architecture/data-model.md) and its permission model require architecture and security review before merge.
+- Read [PLANS.md](PLANS.md) and the relevant [decisions](docs/adr/README.md) before changing a boundary. Phase 0 and the engineering foundation are accepted. The [canonical store](docs/architecture/data-model.md) and its permission model are accepted for trusted local development. Review changes to these boundaries before merge.
 - Use a focused branch from a verified base. Inspect the working tree first and preserve unrelated edits. Keep changes reviewable, include the exact commands run and wait for review before merging. Never force-push.
 - Update public documentation in English. Separate implemented behavior, proposed designs, estimates and measured outcomes. Record unknown versions or rights explicitly.
 

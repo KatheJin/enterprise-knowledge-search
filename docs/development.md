@@ -58,7 +58,7 @@ The same resource checks apply. The guard rejects an existing project container 
 
 ## Migrate, test and exercise real HTTP
 
-Use only the verified project databases. On an existing healthy foundation server keep the container, network, volume, credentials and `.env`. Skip initialization. Check local Docker context, project identity, ports and [resource reserves](resource-budget.md) before running. Confirm `development` for `eks_dev`. Run `alembic current` before changing either database. Expect a fresh project, `0001_foundation` `0002_canonical` or `0003_reauthorize`. Stop on unexpected state.
+Use only the verified project databases. On an existing healthy foundation server keep the container, network, volume, credentials and `.env`. Skip initialization. Check local Docker context, project identity, ports and [resource reserves](resource-budget.md) before running. Confirm `development` for `eks_dev`. Run `alembic current` before changing either database. Expect a fresh project, `0001_foundation`, `0002_canonical` or `0003_reauthorize`. Stop on unexpected state.
 
 `0002_canonical` adds the [domain schema](architecture/data-model.md), forced RLS and guarded operations. No tenants are seeded by migration. Readiness requires `0003_reauthorize`, which rechecks authorization after acquiring write locks. Apply this forward upgrade to both existing databases. Running the previous application against an upgraded database will report not ready. Keep code and schema aligned. The pytest fixtures switch explicitly to `eks_test`. Each test uses fresh random tenant identities where needed. Synthetic rows remain there between runs. Never clean a shared environment to run tests.
 
