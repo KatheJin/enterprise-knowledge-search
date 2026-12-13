@@ -4,6 +4,8 @@
 
 This run used the existing PostgreSQL 16.16 server on Windows with Docker Desktop and Python 3.12.2. Both project databases were already at `0003_reauthorize` from [PR #3](https://github.com/KatheJin/enterprise-knowledge-search/pull/3), merged as [45958d1](https://github.com/KatheJin/enterprise-knowledge-search/commit/45958d124f08b0038106a7ba16465819ce97eb93). Both main workflows passed on that base, [Application](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49138720005) and [Dataset audit](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49138718680). No schema change was required for Task 001C.
 
+The owner accepted Task 001C at [87bbba8](https://github.com/KatheJin/enterprise-knowledge-search/commit/87bbba898934909c234873c12a48bd1ccefb7b48) in [PR #4](https://github.com/KatheJin/enterprise-knowledge-search/pull/4) on 2026-12-14. [Application CI](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49140415516) and [Dataset audit CI](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49140415493) passed on that revision.
+
 ## Measured outcomes
 
 Two initialization calls returned `created` then `reused`. The second recorded zero database growth and zero change to the WAL insert position. The trusted local benchmark in `eks_dev` started with zero documents, versions, links and observations.
