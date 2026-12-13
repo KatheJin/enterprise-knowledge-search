@@ -19,6 +19,28 @@ Benchmark source names are stable and distinct. New sources with ambiguous names
 
 The following state machine describes the longer-term design. Durable jobs, incremental checkpoints, publication history beyond the slot, cleanup, leases, explicit coverage thresholds and administrative rollback workflows remain planned.
 
+## Task 001F operator qualification
+
+Use [the corpus list](../corpora.md) to obtain a local scope. Replace placeholders and run one command at a time on the verified development stack. The two benchmark generations are already published. Use only status for normal checks.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m tools.indexes <corpus> status
+& $python -m tools.indexes <corpus> capture
+& $python -m tools.indexes <corpus> build <generation>
+& $python -m tools.indexes <corpus> activate <generation> --epoch <observed-epoch>
+& $python -m tools.indexes <corpus> rollback <previous> --epoch <observed-epoch>
+& $python -m tools.indexes <corpus> interrupt <generation>
+```
+
+The trusted local deployment role operates only within an assigned corpus. Normal activation compares both directions of the entry set against current live input inside the slot update statement. Changed revision, provenance, logical identity, membership or hashes require a fresh build. Concurrent edits after that statement snapshot can still reduce coverage. The read path rechecks the current revision and grant every time. An explicit rollback to the last retained generation may restore incomplete coverage. Check the current covered count with `tools.corpora show`. A rollback increments the epoch even when returning to an earlier generation.
+
+Status marks building records older than one hour as overdue. This is a review threshold. It cannot prove a worker died. Confirm the attempt was abandoned before interrupting it. The operator skips locked generation rows and refuses recent or completed attempts. Successful interruption records a failed state and retains the snapshot. Start a new capture for retry. There is no automatic retirement or cleanup.
+
+`0006_lifecycle` adds a forced-RLS operator journal, keyed by tenant and corpus, with generation, event time, database login, transition and applicable epoch. State changes and journal entries commit together. Existing generations have no retroactive events. Status includes the latest action. The shared deployment login does not identify individual operators.
+
+Windows verified both existing generations ready, fresh and active at epoch 1. The PostgreSQL suite exercised changed inputs, locked and interrupted builders, failed validation, concurrent publication, retained rollback, stale cursors and live denials. `python -m pytest -q` passed 153 tests and 7 subtests. No development pointer changed. The following language support and general state machine describe future extensions.
+
 ## Language-dependent artifacts
 
 Pin the language policy and versions of the analyzer, tokenizer and document encoder in the build recipe. A change that affects stored terms, chunk boundaries or vectors requires a compatible new generation. Verify the query encoder against the document encoder and vector space before serving. Matching vector dimensions alone cannot establish compatibility.
