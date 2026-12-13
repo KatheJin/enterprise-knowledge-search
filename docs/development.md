@@ -82,7 +82,7 @@ Stop on a failed command. The smoke check starts a short-lived Uvicorn child, se
 | `GET /health/live` | HTTP 200, `{"status":"live"}` | A stopped process has no listener. |
 | `GET /health/ready` | HTTP 200, `{"status":"ready"}` | HTTP 503, `{"status":"not_ready"}` for an unavailable database, rejected identity or missing/wrong revision. |
 
-Logs contain a generated request ID, route template, status and duration. The response carries `X-Request-ID` and disables caching. URLs, query strings, inbound request IDs, passwords and exception messages stay out of the application request log. No business or interactive documentation routes are exposed.
+Logs contain a generated request ID, route template, status and duration. The response carries `X-Request-ID` and disables caching. URLs, query strings, inbound request IDs, passwords and exception messages stay out of the application request log. [Business routes](local-api.md) require explicit startup. Interactive documentation remains disabled.
 
 ## Database boundaries
 

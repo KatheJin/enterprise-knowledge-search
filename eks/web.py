@@ -1,0 +1,201 @@
+"""Single-workstation login and versioned JSON API. No database operator in the client."""
+
+import hashlib
+import hmac
+import re
+import secrets
+from collections import deque
+from dataclasses import dataclass, field
+from threading import Lock
+from time import monotonic
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+from eks.authorization import AccessDenied, AuthorizationService
+from eks.library import Assignment, Library
+from eks.local_library import BINDINGS, profile
+from eks.search import InvalidPage, SearchService
+from eks.search import Request as Search
+from eks.services import DocumentService
+from eks.settings import Settings
+
+LOGIN = BINDINGS / "web_login"
+
+
+def digest(secret: str) -> bytes:
+    return hashlib.sha256(secret.encode()).digest()
+
+
+@dataclass(frozen=True)
+class WebProfile:
+    proof: bytes = field(repr=False)
+    assignments: tuple[Assignment, ...]
+
+    @classmethod
+    def workstation(cls, settings: Settings):
+        if LOGIN.is_symlink() or not LOGIN.is_file() or LOGIN.stat().st_size != 64:
+            raise ValueError("Run the local pairing command first")
+        key = LOGIN.read_text("ascii")
+        if not re.fullmatch("[a-f0-9]{64}", key):
+            raise ValueError("Invalid web credential")
+        return cls(digest(key), profile(settings))
+
+
+class Sessions:
+    def __init__(self, proof):
+        self.proof = proof
+        self.tokens = {}
+        self.failed = deque()
+        self.lock = Lock()
+
+    def login(self, password: str):
+        with self.lock:
+            now = monotonic()
+            while self.failed and self.failed[0] <= now - 60:
+                self.failed.popleft()
+            if len(self.failed) >= 10:
+                raise HTTPException(429, "Try again later")
+            if not hmac.compare_digest(self.proof, digest(password)):
+                self.failed.append(now)
+                raise HTTPException(401, "Authentication required")
+            self.tokens = {k: v for k, v in self.tokens.items() if v > now}
+            if len(self.tokens) >= 16:
+                del self.tokens[next(iter(self.tokens))]
+            token = secrets.token_urlsafe(32)
+            self.tokens[digest(token)] = now + 1800
+            return {"token": token, "expires_in": 1800}
+
+    def verify(self, request: Request):
+        headers = request.headers.getlist("authorization")
+        if len(headers) == 1 and re.fullmatch("Bearer [A-Za-z0-9_-]{43}", headers[0]):
+            key = digest(headers[0][7:])
+            with self.lock:
+                if self.tokens.get(key, 0) > monotonic():
+                    return key
+        raise HTTPException(401, "Authentication required")
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class Login(Body):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class Query(Body):
+    corpus: UUID
+    query: str = Field(max_length=2048)
+    top_k: StrictInt = Field(default=10, ge=1, le=50)
+    language: str | None = Field(default=None, max_length=64)
+    source: UUID | None = None
+    cursor: str | None = Field(default=None, max_length=1024)
+
+
+def check_request(request: Request, port: int):
+    host = f"127.0.0.1:{port}"
+    headers = request.headers
+    if (
+        not request.client
+        or request.client.host != "127.0.0.1"
+        or headers.getlist("host") != [host]
+        or headers.getlist("origin") not in ([], ["http://" + host])
+        or headers.get("sec-fetch-site", "none") not in ("none", "same-origin")
+    ):
+        return JSONResponse({"detail": "Access denied"}, status_code=403)
+    if request.url.path.startswith("/api/") and request.query_params:
+        if not (
+            request.url.path.startswith("/api/v1/documents/")
+            and list(request.query_params.keys()) == ["corpus"]
+            and len(request.query_params.getlist("corpus")) == 1
+        ):
+            return JSONResponse({"detail": "Invalid request"}, status_code=400)
+    if request.method == "POST":
+        size = headers.get("content-length", "")
+        if (
+            not re.fullmatch("[0-9]{1,6}", size)
+            or int(size) > 32768
+            or "transfer-encoding" in headers
+            or headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
+        ):
+            return JSONResponse({"detail": "Invalid request"}, status_code=400)
+
+
+def install(app: FastAPI, settings: Settings, web: WebProfile):
+    sessions = Sessions(web.proof)
+
+    @app.exception_handler(RequestValidationError)
+    @app.exception_handler(InvalidPage)
+    async def invalid(request, exc):
+        return JSONResponse({"detail": "Invalid request or page. Restart search."}, status_code=422)
+
+    @app.exception_handler(AccessDenied)
+    async def denied(request, exc):
+        return JSONResponse({"detail": "Resource unavailable"}, status_code=403)
+
+    @app.post("/api/v1/session")
+    def login(body: Login):
+        return sessions.login(body.password)
+
+    def library():
+        auth = AuthorizationService(app.state.engine, settings)
+        return Library(auth, web.assignments)
+
+    routes = APIRouter(prefix="/api/v1", dependencies=[Depends(sessions.verify)])
+
+    @routes.delete("/session")
+    def logout(request: Request):
+        key = sessions.verify(request)
+        with sessions.lock:
+            sessions.tokens.pop(key, None)
+        return {"signed_out": True}
+
+    @routes.get("/corpora")
+    def corpora():
+        return library().list()
+
+    @routes.get("/corpora/{corpus}")
+    @routes.get("/corpora/{corpus}/index-status")
+    def details(corpus: UUID):
+        return library().describe(corpus)
+
+    @routes.post("/search")
+    def search(body: Query):
+        lib = library()
+        a = lib.select(body.corpus)
+        req = Search(body.corpus, body.query, body.top_k, body.language, body.source)
+        page = SearchService(lib.auth).search(a.actor, req, body.cursor)
+        return {
+            "hits": [
+                dict(
+                    document_id=h.document_id,
+                    version_id=h.version_id,
+                    title=h.title,
+                    excerpt=h.excerpt,
+                    score=h.score,
+                    source_locator=h.source_locator,
+                )
+                for h in page.hits
+            ],
+            "cursor": page.cursor,
+        }
+
+    @routes.get("/documents/{document}")
+    def read(document: UUID, corpus: UUID):
+        lib = library()
+        a = lib.select(corpus)
+        v = DocumentService(lib.auth).read(a.actor, corpus, document)
+        return dict(
+            document_id=v.document_id,
+            version_id=v.version_id,
+            title=v.title,
+            body=v.body,
+            language=v.language,
+            source_locator=v.source_locator,
+        )
+
+    app.include_router(routes)

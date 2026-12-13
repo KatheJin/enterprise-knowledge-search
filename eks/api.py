@@ -1,4 +1,4 @@
-"""HTTP boundary for the foundation. No business endpoints."""
+"""Health probes and an opt-in, local-only search boundary."""
 
 import json
 import logging
@@ -12,11 +12,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from eks.database import build_engine, check_ready
 from eks.settings import Settings
+from eks.web import WebProfile, check_request, install
 
 logger = logging.getLogger("eks.requests")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, web: WebProfile | None = None) -> FastAPI:
     config = settings or Settings()
 
     @asynccontextmanager
@@ -36,12 +37,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.state.request_id = request_id
         start = perf_counter()
         try:
-            response = await call_next(request)
+            rejected = check_request(request, config.api_port) if web else None
+            response = rejected or await call_next(request)
         except Exception:
             # Never forward an exception message, raw path, headers or query to logs.
             response = JSONResponse({"status": "error"}, status_code=500)
         response.headers["X-Request-ID"] = request_id
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
         route = request.scope.get("route")
         logger.info(
             json.dumps(
@@ -68,4 +75,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse({"status": "not_ready"}, status_code=503)
         return {"status": "ready"}
 
+    if web:
+        install(app, config, web)
     return app
