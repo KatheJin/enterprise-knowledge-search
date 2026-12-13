@@ -1,9 +1,20 @@
-# Windows developer preflight. This command never removes or recreates containers or volumes.
+# Windows first start. Never replace an existing project container or volume.
+param([switch]$ResumeEmptyVolume)
+
 $ErrorActionPreference = 'Stop'
 $originalPort = $env:EKS_DB_PORT
+$originalContext = $env:DOCKER_CONTEXT
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     $python = '.\.venv\Scripts\python.exe'
+    if ($env:DOCKER_HOST -or $env:DOCKER_TLS_VERIFY) { throw 'Unexpected Docker host override.' }
+    $context = docker context show
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve Docker context.' }
+    $endpoint = docker context inspect $context --format '{{.Endpoints.docker.Host}}'
+    if ($LASTEXITCODE -ne 0 -or $endpoint -notin 'npipe:////./pipe/dockerDesktopLinuxEngine','npipe:////./pipe/docker_engine') {
+        throw 'A local Docker Desktop named pipe is required.'
+    }
+    $env:DOCKER_CONTEXT = $context
     $ports = & $python -c "from eks.settings import Settings; s=Settings(); print(s.db_port); print(s.api_port)"
     if ($LASTEXITCODE -ne 0) { throw 'Check project settings and the Python environment.' }
     $env:EKS_DB_PORT = [int]$ports[0]
@@ -41,13 +52,28 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify volumes.' }
     $network = docker network ls --filter 'name=^eks-foundation_database$' --format '{{.Name}}'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify networks.' }
-    if ($existing -or $volume -or $network) {
-        throw 'Existing project resources found. Inspect ownership and use compose start for a verified stopped database.'
+    if ($existing -or $network) {
+        throw 'Existing project container or network found. Refusing first startup.'
+    }
+    if ([bool]$volume -ne [bool]$ResumeEmptyVolume) {
+        throw 'Only use -ResumeEmptyVolume to inspect a leftover volume after interrupted creation.'
+    }
+    $routes = Get-NetRoute -AddressFamily IPv4 | Select-Object -ExpandProperty DestinationPrefix
+    if (-not $routes) { throw 'Cannot verify host routes.' }
+    $guardArgs = @()
+    if ($ResumeEmptyVolume) { $guardArgs += '--resume-empty-volume' }
+    $routes | & $python -m tools.db_preflight @guardArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Project subnet or storage verification failed.' }
+    $hostFree = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB
+    Write-Output ('Windows available immediately before Compose {0:N3} GiB' -f ($hostFree / 1GB))
+    if ($hostFree -lt (2GB + 512MB)) {
+        throw 'Insufficient Windows memory after verification.'
     }
     docker compose -p eks-foundation -f compose.yaml up -d --no-recreate --wait --wait-timeout 120 postgres
     if ($LASTEXITCODE -ne 0) { throw 'Database startup failed. Inspect the project without removing data.' }
 }
 finally {
+    $env:DOCKER_CONTEXT = $originalContext
     $env:EKS_DB_PORT = $originalPort
     Pop-Location
 }

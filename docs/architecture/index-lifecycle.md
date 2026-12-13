@@ -2,6 +2,12 @@
 
 A **dataset release** identifies input artifacts. A **document version** identifies a content and metadata revision. An **index generation** binds a corpus snapshot to an indexing recipe and build attempt. Re-embedding the same snapshot produces another generation. A release can also change judgments without changing any searchable version.
 
+## Language-dependent artifacts
+
+Pin the language policy and versions of the analyzer, tokenizer and document encoder in the build recipe. A change that affects stored terms, chunk boundaries or vectors requires a compatible new generation. Verify the query encoder against the document encoder and vector space before serving. Matching vector dimensions alone cannot establish compatibility.
+
+Record query-only routing and reranker changes in the serving configuration and evaluation run. A change confined to reranking can reuse compatible index artifacts. Keep the previous English configuration and its generation available for rollback during [Phase 2B](../../PLANS.md#phase-2b--multilingual--cross-lingual-retrieval). Every switch preserves canonical identities and applies current authorization and deletion checks.
+
 ## State machine
 
 | From | Event and checks | Outcome |

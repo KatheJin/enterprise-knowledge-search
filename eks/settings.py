@@ -2,6 +2,7 @@
 
 import os
 import re
+from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Literal, Self
 
@@ -25,6 +26,8 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "test"]
     db_port: int = Field(ge=1024, le=65535)
+    # Compose supplies the default when this optional project override is absent.
+    db_subnet: IPv4Network | None = None
     api_port: int = Field(ge=1024, le=65535)
 
     @model_validator(mode="after")

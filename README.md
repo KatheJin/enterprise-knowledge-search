@@ -42,9 +42,12 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 Further Phase 1 work covers a canonical document model, tenant isolation, two static connectors, corpus selection, PostgreSQL full-text search, a search API and a minimal web UI. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
 
+The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
+
 | To review | Start here |
 | --- | --- |
 | Milestones and next task | [Roadmap](PLANS.md) |
+| Application verification | [Windows qualification](docs/reports/windows-qualification.md) |
 | Boundaries and ranking | [Architecture](docs/architecture/overview.md) |
 | Identity and rollback | [Data model](docs/architecture/data-model.md) · [Index lifecycle](docs/architecture/index-lifecycle.md) |
 | Access and revocation | [Threat model](docs/security/threat-model.md) |

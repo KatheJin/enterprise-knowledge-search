@@ -33,7 +33,8 @@ The helper retains the Windows hashes and reads corresponding manylinux wheel ha
 1. Check that this checkout has no existing project volume or credentials before initialization. Keep the Docker context local. Leave unrelated projects and host ports 5432, 8000, 3000 and 9090 untouched.
 2. Run `python -m tools.init_local` using the project interpreter as shown below. It copies `.env.example` only if `.env` is absent. It creates six random local files in `.eks-secrets` once. Protect the checkout with host file permissions. Keep credentials paired with the volume. Never commit or print them.
 3. Review `.env` and adjust the two distinct loopback ports if needed. `EKS_ENVIRONMENT` accepts `development` or `test`. Process variables override the root dotenv file. Missing fields, reserved ports, invalid values and an attempted production configuration fail validation. Production requires a separate identity, secret delivery, network and TLS design. Do not supply a DSN, `PGSERVICE`, `PGHOSTADDR` or `PGOPTIONS`.
-4. Use the Windows preflight below. It checks listeners, live containers, host and Docker memory, disk and resource names. Keep at least 2 GiB host and 1 GiB Docker headroom after the database allowance. On failure stop here and leave other applications running. The script refuses reuse of an existing volume or container.
+4. Compose assigns the project bridge a private IPv4 subnet, defaulting to `10.246.210.0/28`. To override it, set `EKS_DB_SUBNET` to an unused, aligned private /28 in the project's `.env`. Existing configurations can omit this setting. The Windows guard checks the rendered Compose subnet against Docker networks, Windows routes and the main IPv4 routing tables of running WSL distributions. It ignores default routes. Recheck if VPN or network configuration changes.
+5. Use the Windows preflight below. It requires a local Docker Desktop named pipe and checks credentials, listeners, live containers, memory, disk and resource names. The minimum is 2.5 GiB on Windows, 1.5 GiB estimated Docker headroom and 31 GiB free on the project drive. The [resource budget](resource-budget.md) explains the limits of the Docker estimate. On failure leave other applications running. By default the script refuses any existing project volume, container or network.
 
 ```powershell
 $python = '.\.venv\Scripts\python.exe'
@@ -44,6 +45,16 @@ $python = '.\.venv\Scripts\python.exe'
 The [Compose file](../compose.yaml) pins the [official PostgreSQL image](https://hub.docker.com/_/postgres) to 16.16-bookworm by digest. One server uses project `eks-foundation`, network `eks-foundation_database` and volume `eks-foundation_pgdata`. It binds only `127.0.0.1:5433` by default and caps memory at 512 MiB and CPU at one core. PostgreSQL has 64 MiB shared buffers and at most 24 connections. No vector extension is installed.
 
 The official entrypoint runs [bootstrap SQL](../infra/postgres/01-bootstrap.sql) only on empty data storage. If bootstrap fails, stop and investigate. A restart does not replay initialization. Never reset a volume to fix authentication. On subsequent runs verify ownership, budget and port availability before starting a stopped project container with `docker compose -p eks-foundation -f compose.yaml start postgres`. Skip startup if it is already healthy.
+
+### Interrupted first creation
+
+If Compose created **only** the named volume before network creation failed, keep the original credentials. Correct any subnet conflict at the project level. Avoid concurrent Compose operations. Run the explicit recovery mode from the same checkout.
+
+```powershell
+& .\scripts\start-db.ps1 -ResumeEmptyVolume
+```
+
+The same resource checks apply. The guard rejects an existing project container or network and verifies the exact volume name, local driver, scope, absence of driver options, Compose project and volume labels. It checks all containers for references before and after inspection and compares the volume creation time. A temporary network-disabled helper uses the cached pinned PostgreSQL image with a read-only mount and copying disabled. It checks for any entry, including hidden files, without starting PostgreSQL or listing names. Missing permissions, missing tools, an unexpected owner, a nonempty directory or a failed check stop startup. Never use this mode to repair a database with existing files.
 
 ## Migrate, test and exercise real HTTP
 

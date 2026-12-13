@@ -34,6 +34,14 @@ Corpus ──< Membership >───┘                └──< Observation >�
 - Keep source metadata nullable. A filename slug may be a derived display label with provenance. Never use it to invent a title, author, URL, time, owner or permission. Store ingestion timestamps separately. An absent ACL supplies no grant. An explicit local benchmark corpus grant must come from an administrator.
 - Tombstone a removed document immediately on confirmed deletion. Never silently reuse a tombstone for an unrelated upstream object. Retention and physical erasure can remove version payloads and derived data. A reference to erased evidence becomes unavailable.
 
+### Language and Unicode
+
+Store the original decoded Unicode title and body with each version, preserving case, punctuation, combining characters and script. Compute the canonical content hash before any analyzer-specific transformation. Keep normalized forms, tokens and embeddings in derived projections. A projection that changes text length must map its matches back to code-point offsets in the original version so citations remain verifiable.
+
+Source language metadata may be absent or explicitly unknown. Keep missing values null and preserve any supplied language value with its provenance. Never infer English from a missing value. If detection is introduced, keep its prediction, confidence and detector revision separate from source metadata. A changed prediction or retrieval configuration alone cannot create a new canonical version.
+
+Neither language nor script participates in document identity, corpus selection, permissions or the public API contract. Test round trips for English, Chinese, Japanese, mixed scripts and combining characters, including a case with no language label.
+
 ### Example mappings
 
 | Input | Identity | Canonical payload | Kept outside the corpus |

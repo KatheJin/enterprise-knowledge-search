@@ -27,6 +27,9 @@ volumes:
   pgdata:
 networks:
   database:
+    ipam:
+      config:
+        - subnet: "${EKS_DB_SUBNET:-10.246.210.0/28}"
 secrets:
   bootstrap:
     file: ./.eks-secrets/bootstrap

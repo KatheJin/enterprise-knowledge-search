@@ -17,6 +17,7 @@
 ## Architecture invariants
 
 - Encapsulate native formats in connectors. Keep source identity, body hash, document version, corpus selection and serving generation separate.
+- Preserve original Unicode and unknown language metadata. Keep language-specific analysis and model versions in retrieval configuration. A language change cannot alter document identity, corpus membership, access rules or the API contract.
 - Require tenant context, current authorization and live visibility for each disclosure. Fail closed. An index switch cannot restore a grant or deleted document. Exercise negative and replay cases with changes to these boundaries.
 
 ## Verification from the repository root

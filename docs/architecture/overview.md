@@ -36,6 +36,23 @@ Arrows indicate dependencies or data flow. The authorization service also gates 
 
 Neither REST, MCP, the web UI, search nor RAG parses a dataset filename or qrels row. A new connector must pass common identity, replay and deletion tests. A new retrieval backend must pass the same scope, version and denial tests or remain disabled. Keep the queue in PostgreSQL initially. Revisit independent services or infrastructure only after measuring a bottleneck.
 
+## Language Agnostic Architecture
+
+Language is a retrieval configuration choice. The [canonical model](data-model.md#language-and-unicode) accepts original Unicode text and optional language metadata. Query language and document language can differ. Neither selects a tenant, grants access, changes a document identity or changes corpus membership. A Chinese query and a Japanese query can target the same authorized English documents through the same search API.
+
+Keep language support and component versions in retrieval configuration outside business logic. The configuration must describe each component independently.
+
+| Component | Record for each experiment |
+| --- | --- |
+| Analyzer | Supported languages, normalization and stemming rules, dictionaries and revisions |
+| Tokenizer | Segmentation or vocabulary revision, supported scripts and token limits |
+| Embedding model | Query and document language coverage, encoder revision, preprocessing, vector dimensions and distance |
+| Reranker | Supported query–document language pairs, model revision, input format and truncation policy |
+
+Use an explicit, recorded fallback for unknown or mixed-language input. Keep original query text available to the retrieval pipeline. A fallback must preserve the authorized candidate scope and the request and response schema. Apply the same current authorization checks to every retrieval path, including retries. Tie derived artifacts to the [generation recipe](index-lifecycle.md#language-dependent-artifacts).
+
+The first experiments use English queries and documents. [Phase 2B](../../PLANS.md#phase-2b--multilingual--cross-lingual-retrieval) will compare English-specific and multilingual models, then evaluate Chinese and Japanese queries over English documents. No retrieval model or language routing is deployed in Task 001A.
+
 ## Search contract
 
 1. Resolve authenticated principal and tenant, check corpus access and validate the query, filters and bounded page size. Pin a serving generation per request. Bind cursors to tenant, corpus, principal, query fingerprint and generation. Reject stale cursors on switch.

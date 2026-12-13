@@ -1,6 +1,6 @@
 # Delivery plan
 
-Phase 0 architecture is approved. Task 001A delivers the application foundation for review. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
+Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/reports/windows-qualification.md) in [PR #2](https://github.com/KatheJin/enterprise-knowledge-search/pull/2). Task 001B is the next planned increment. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
 
 ## Phase 0 — Architecture & Feasibility
 
@@ -10,7 +10,7 @@ Phase 0 architecture is approved. Task 001A delivers the application foundation 
 
 ## Phase 1 — Static Retrieval MVP
 
-1. **Task 001A — engineering foundation.** [Setup and acceptance](docs/development.md) cover locked packages, loopback health, structured request logs, role isolation, guarded migrations and CI. Require fresh runner integration tests, clean checkout setup and a separate Windows startup check within the resource budget. Record any deferred workstation checks. A worker process waits for an actual background job.
+1. **Task 001A — engineering foundation.** [Setup and acceptance](docs/development.md) cover locked packages, loopback health, structured request logs, role isolation, guarded migrations and CI. [Windows verification](docs/reports/windows-qualification.md) includes recovery after interrupted first startup. Keep clean runner tests independent of workstation data. A worker process waits for an actual background job.
 2. **Task 001B — canonical persistence.** Introduce tenant-scoped keys, current authorization and denial tests at the first domain read and write. Define source identity, corpus membership, immutable versions and replay behavior with synthetic fixtures. Then add the Confluence and BEIR connectors in a separate increment. Preserve external IDs and provenance. Replaying either import must create no duplicate identities or versions. Exclude questions and qrels from searchable content.
 3. Build a PostgreSQL FTS generation and surface paginated document hits via FastAPI and a minimal React/TypeScript UI. Support explicit corpus switching and authorized reads.
 
@@ -18,7 +18,17 @@ Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus
 
 ## Phase 2 — Retrieval Quality
 
-Implement separate BM25 and vector experiments, then hybrid fusion and reranking. Compare each with the frozen FTS baseline using [the same evaluation contract](docs/architecture/overview.md). Group identical train texts, exclude test collisions, freeze validation and document every parameter. Exit with reproducible document-level metrics, latency and resource measurements, error analysis and a recorded adopt/defer decision for each approach. Reserve test for a predeclared final comparison.
+Establish the English query to English document baseline first. Implement separate BM25 and vector experiments, then hybrid fusion and reranking. Compare each with the frozen FTS baseline using [the same evaluation contract](docs/architecture/overview.md). Group identical train texts, exclude test collisions, freeze validation and document every parameter. Exit with reproducible document-level metrics, latency and resource measurements, error analysis and a recorded adopt/defer decision for each approach. Reserve test for a predeclared final comparison.
+
+## Phase 2B — Multilingual & Cross-lingual Retrieval
+
+Follow the [language-agnostic architecture](docs/architecture/overview.md#language-agnostic-architecture). This is future retrieval work. The core model must preserve original Unicode and allow unknown language from its first implementation.
+
+1. Freeze the English baseline, including corpus snapshot, judgments, access scope, workload and hardware. Predeclare acceptable English quality, latency and resource changes before comparing models.
+2. Compare English-specific and multilingual embedding models and rerankers on the same English queries. Vary one component at a time. Record the language coverage, revision and settings of each analyzer, tokenizer, embedding model and reranker.
+3. Evaluate Chinese and Japanese queries against the same English corpus. Use reviewed, equivalent intents with verified relevance labels. Group all language variants of an intent in the same split. Report English, Chinese and Japanese results separately, alongside failure cases for unknown and mixed languages.
+
+Exit with a reproducible comparison of Recall@10, MRR@10, nDCG@10, p50/p95 latency, index size, peak RAM and VRAM by language pair. Verify unchanged document IDs, corpus membership, authorization decisions, evidence spans and API compatibility. Retain the English configuration if any regression exceeds its agreed budget. Record the adoption decision and rollback path.
 
 ## Phase 3 — Data Lifecycle
 
