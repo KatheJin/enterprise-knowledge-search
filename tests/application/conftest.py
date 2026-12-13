@@ -100,7 +100,14 @@ def make_space(as_owner):
             db.add(Tenant(tenant_id=tenant, name="Example"))
             db.flush()
             for src in (space.source, space.other_source):
-                db.add(SourceInstance(tenant_id=tenant, source_id=src, name="Local"))
+                db.add(
+                    SourceInstance(
+                        tenant_id=tenant,
+                        source_id=src,
+                        name="Local",
+                        namespace="sample" if src == space.source else "secondary",
+                    )
+                )
             db.add(
                 DatasetRelease(
                     tenant_id=tenant,

@@ -56,6 +56,7 @@ class TenantMembership(TenantScoped, Base):
 
 class SourceInstance(TenantScoped, Base):
     __tablename__ = "source_instance"
+    namespace: Mapped[str | None] = mapped_column(Text(collation="C"))
     __table_args__ = (reference("tenant"),)
     source_id: Mapped[UUID] = mapped_column(primary_key=True)
     name: Mapped[str]

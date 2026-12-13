@@ -17,6 +17,8 @@ Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/
 
 Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. A fresh database must migrate and load synthetic fixtures in CI.
 
+**Task 001E.** [Corpus selection and local management](docs/corpora.md) add live coverage, isolated workspaces and stable logical source keys.
+
 ## Phase 1.5 — Document Processing & Local Knowledge Base
 
 Plan PDF, DOCX, Markdown, HTML and bounded folder imports, followed by CSV and XLSX. Track original files, revisions, access policies, parser provenance, PDF page numbers, source positions and verifiable citations. Require live access for each original-file read. Defer scanned-page OCR, complex table reconstruction and image semantics.
