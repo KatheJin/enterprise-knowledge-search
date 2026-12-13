@@ -10,7 +10,7 @@ from sqlalchemy.pool import NullPool
 
 from eks.settings import Settings
 
-EXPECTED_REVISION = "0001_foundation"
+EXPECTED_REVISION = "0003_reauthorize"
 
 
 def build_engine(settings: Settings, *, migration: bool = False) -> Engine:
