@@ -15,7 +15,7 @@ Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/
 3. **Task 001C — static ingestion, accepted.** [Two bounded adapters](docs/static-ingestion.md) submit canonical events to the same writer. Inspect [Windows evidence](docs/reports/static-ingestion.md) for file integrity, interrupted import recovery, replay counts, authorized reads and measured costs. Evaluation questions and labels remain outside the corpus.
 4. **Task 001D — PostgreSQL FTS, accepted in [PR #5](https://github.com/KatheJin/enterprise-knowledge-search/pull/5).** The [local search service](docs/architecture/lexical-retrieval.md) provides generation-scoped document retrieval with live permissions and signed pagination. Review the [quality baseline](docs/reports/scifact-fts.md) and [observed plans and costs](docs/reports/lexical-performance.md). The [GIN investigation](docs/reports/gin-plans.md) records the security and cost constraints. The same engine powers subsequent interfaces.
 
-Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. A fresh database must migrate and load synthetic fixtures in CI.
+The Phase 1 exit criteria include end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. CI migrates fresh databases and uses synthetic fixtures.
 
 **Task 001E.** [Corpus selection and local management](docs/corpora.md) add live coverage, isolated workspaces and stable logical source keys.
 
@@ -24,6 +24,8 @@ Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus
 **Task 001G.** The [authenticated local API](docs/local-api.md) reuses the reader assignments and live services. The default entry point remains health-only.
 
 **Task 001H.** The [local React client](docs/web-client.md) serves authorized search and current document reads from one loopback origin.
+
+**Task 001I.** [Windows MVP qualification](docs/reports/static-mvp.md) completed the static retrieval gate. The next phases require separate authorization.
 
 ## Phase 1.5 — Document Processing & Local Knowledge Base
 
