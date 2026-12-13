@@ -21,6 +21,8 @@
 - Keep `tenant_id` first in domain keys and foreign keys. Verify forced RLS, direct SQL denial, independent revocation commits and single-connection reuse against PostgreSQL. Bind a trusted principal only within a transaction. Never grant the runtime direct domain writes or expose management credentials through the API.
 - Keep applied migrations and their numbered SQL files unchanged. Use a forward revision, update `EXPECTED_REVISION` and exercise clean and repeated upgrades. Provision synthetic tenants only on the verified `eks_test` target.
 - Preserve original Unicode and unknown language metadata. Keep language-specific analysis and model versions in retrieval configuration. A language change cannot alter document identity, corpus membership, access rules or the API contract.
+- Keep raw queries, CLI results, IDs, cursors, plans and per-query rankings private. Publish reviewed aggregates only. Never use the 300 frozen SciFact Test queries to tune retrieval. Keep exact-text groups together and exclude train collisions. See [the protocol](docs/reports/scifact-fts.md).
+- Use [the lexical service](docs/architecture/lexical-retrieval.md) for search. Keep projections private, enforce live scope, test stale generation and cursor denial, and verify competing publications against actual PostgreSQL. Never rebuild or reimport a qualified corpus for an unrelated change.
 - Require tenant context, current authorization and live visibility for each disclosure. Fail closed. An index switch cannot restore a grant or deleted document. Exercise negative and replay cases with changes to these boundaries.
 
 ## Verification from the repository root

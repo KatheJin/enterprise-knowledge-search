@@ -1,6 +1,6 @@
 # Resource budget and scale experiments
 
-This is a plan. **No retrieval, ingestion-throughput or GPU benchmark has run.** The only data measurements here come from the [file audit](reports/dataset-audit.md). Hardware capacities below were supplied for planning and must be checked again before a run.
+This plan uses the [file audit](reports/dataset-audit.md) for payload estimates. See the separate Windows measurements for [static ingestion](reports/static-ingestion.md) and [PostgreSQL retrieval](reports/lexical-performance.md). GPU experiments and larger scale trials remain planned. Hardware capacities below were supplied for planning and must be checked again before a run.
 
 ## Shared workstation
 

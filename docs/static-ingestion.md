@@ -4,7 +4,7 @@ Task 001C imports two immutable local benchmark inputs into the [canonical store
 
 ## Run on the existing workstation
 
-Follow the [development guide](development.md) for Python 3.12 and the existing isolated server. Use a verified local Docker Desktop context and healthy `eks-foundation-postgres-1` with revision `0003_reauthorize`. Keep the original credentials, subnet and volume. The default development database is `eks_dev` on loopback port 5433. The real CLI rejects test and production settings. Integration tests never use the local benchmark tenant.
+Follow the [development guide](development.md) for Python 3.12 and the existing isolated server. Use a verified local Docker Desktop context and healthy `eks-foundation-postgres-1` at the current Alembic head (the original ingestion qualification used `0003_reauthorize`). Keep the original credentials, subnet and volume. The default development database is `eks_dev` on loopback port 5433. The real CLI rejects test and production settings. Integration tests never use the local benchmark tenant.
 
 Place the [three pinned inputs](dataset-manifest.json) together outside the checkout. Follow the [attribution and dataset restrictions](datasets.md). Keep both the original data and the derived database local. The exact SciFact ZIP has no verified release version or single confirmed license. Retain the published source and licensing references. This task permits no redistribution or training.
 

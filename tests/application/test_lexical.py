@@ -1,17 +1,18 @@
 """Real FTS and publication tests. No external corpus or workstation identity."""
 
+import socket
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Barrier
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from eks.authorization import AccessDenied, bind_identity
+from eks.authorization import AccessDenied, AuthorizationService, bind_identity
 from eks.database import transaction
 from eks.indexing import IndexOperator, InvalidBuild
-from eks.search import InvalidPage, Request, SearchService
+from eks.search import InvalidPage, PostgresFTS, Request, SearchService
 
 pytestmark = pytest.mark.postgres
 
@@ -280,3 +281,60 @@ def test_competing_activation(live, space, index, search):
     with ThreadPoolExecutor(max_workers=2) as pool:
         winners = [x for x in pool.map(publish, builds) if x]
     assert winners == [search.search(space.reader, Request(space.corpus, "fox")).generation]
+
+
+def test_no_active_generation_or_authority(live, space, runtime, project_db, search, manager):
+    manager.set_grant(space.manager, space.other, space.reader.principal_id, read=True, write=False)
+    with pytest.raises(AccessDenied):
+        search.search(space.reader, Request(space.other, "fox"))
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        offline = create_engine(
+            runtime.url.set(port=reserved.getsockname()[1]),
+            hide_parameters=True,
+            connect_args={"connect_timeout": 2},
+        )
+        try:
+            svc = SearchService(AuthorizationService(offline, project_db))
+            with pytest.raises(AccessDenied):
+                svc.search(space.reader, Request(space.corpus, "fox"))
+        finally:
+            offline.dispose()
+
+
+def test_revocation_after_admission_before_final_statement(live, space, auth, manager):
+    class RevokeBeforeSelect(PostgresFTS):
+        def retrieve(self, session, request, after):
+            manager.set_grant(
+                space.manager, space.corpus, space.reader.principal_id, read=False, write=False
+            )
+            return super().retrieve(session, request, after)
+
+    with pytest.raises(AccessDenied):
+        SearchService(auth, RevokeBeforeSelect()).search(space.reader, Request(space.corpus, "fox"))
+
+
+def test_pointer_and_tenant_guards(live, space, as_owner, index, manager, search, make_space):
+    other = make_space()
+    with pytest.raises(DBAPIError) as err, as_owner(other.tenant) as db:
+        db.execute(
+            text("INSERT INTO lex.slot (tenant_id,corpus_id) VALUES (:t,:c)"),
+            {"t": space.tenant, "c": space.other},
+        )
+    assert err.value.orig.sqlstate == "42501"
+    with pytest.raises(IntegrityError), as_owner(space.tenant) as db:
+        db.execute(
+            text("INSERT INTO lex.slot (tenant_id,corpus_id) VALUES (:t,:c)"),
+            {"t": space.tenant, "c": other.corpus},
+        )
+    with pytest.raises(InvalidBuild):
+        index.switch(live.generation, 1, rollback=True)
+    req = Request(space.corpus, "fox", 1)
+    page = search.search(space.reader, req)
+    manager.set_grant(
+        space.manager, space.corpus, space.outsider.principal_id, read=True, write=False
+    )
+    with pytest.raises(InvalidPage):
+        search.search(space.outsider, req, page.cursor)
+    with pytest.raises(InvalidPage):
+        search.search(space.reader, req, page.cursor)

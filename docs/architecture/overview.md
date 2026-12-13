@@ -1,10 +1,10 @@
 # Architecture overview
 
-**[Accepted architecture](../adr/README.md).** Today the offline audit and [application foundation](../development.md) run independently. The HTTP process exposes health routes only. The first product milestone is a ranked list of readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
+**[Accepted architecture](../adr/README.md).** Today the offline audit and [application foundation](../development.md) run independently. The HTTP process exposes health routes only. The [local search CLI](lexical-retrieval.md) ranks readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
 
 ## Deployment and module boundaries
 
-The Python package separates FastAPI and settings from the internal [canonical store](data-model.md). `eks.canonical` defines the domain inputs and v1 serialization. `eks.models` maps PostgreSQL 16 relations. `eks.services` coordinates document, corpus and import actions through `eks.authorization` and `eks.repository`. Database sessions and target checks live in `eks.database`. Alembic owns DDL, policy definitions and atomic write functions. A future worker will use its own role and pool. The diagram shows the target design, including the planned worker, search backend and React/TypeScript client.
+The Python package separates FastAPI and settings from the internal [canonical store](data-model.md). `eks.canonical` defines the domain inputs and v1 serialization. `eks.models` maps PostgreSQL 16 relations. `eks.services` coordinates document, corpus and import actions through `eks.authorization` and `eks.repository`. Database sessions and target checks live in `eks.database`. Alembic owns DDL, policy definitions and atomic write functions. A future worker will use its own role and pool. The diagram shows the target design, including the planned worker and React/TypeScript client.
 
 ```mermaid
 flowchart TD
@@ -34,9 +34,15 @@ Arrows indicate dependencies or data flow. The authorization service also gates 
 | Dataset | A release pins inputs and optional judgments. Import maps source records into the [canonical model](data-model.md). Evaluation resolves external IDs separately. | Release, corpus composition, train and test labels |
 | Storage engine | Repository, generation writer and retriever interfaces carry scoped identifiers, filters, version references and result scores. Transactions and backend capabilities are explicit. | PostgreSQL FTS, a later BM25 implementation or pgvector |
 
-The [static operator CLI](../static-ingestion.md) verifies pinned inputs, streams canonical events through the same transaction path for both formats and checks each live read. The current connectors offer upserts only. They have no database handles. The synchronous loop keeps committed events on failure and retries from the beginning. There is no search service or background queue yet.
+The [static operator CLI](../static-ingestion.md) verifies pinned inputs, streams canonical events through the same transaction path for both formats and checks each live read. The current connectors offer upserts only. They have no database handles. The synchronous loop keeps committed events on failure and retries from the beginning. The search service runs synchronously. A background queue remains planned.
 
 Neither REST, MCP, the web UI, search nor RAG parses a dataset filename or qrels row. A new connector must pass common identity, replay and deletion tests. A new retrieval backend must pass the same scope, version and denial tests or remain disabled. Keep the queue in PostgreSQL initially. Revisit independent services or infrastructure only after measuring a bottleneck.
+
+## Phase 1.5 — Document Processing & Local Knowledge Base
+
+Benchmark Mode and Knowledge Base Mode will use the same canonical, authorization, indexing, retrieval, RAG and MCP paths. Isolate user files through tenant, corpus and grant boundaries. Add PDF, DOCX, Markdown, HTML and folder connectors, then CSV and XLSX. Model original-file provenance and permissions, PDF page numbers, source coordinates and citation spans per version. Recheck current access before opening originals. Scanned-document OCR, complex tables and image semantics are follow-up extensions.
+
+The static CLI has two fixed adapters and a 64 MiB per-input limit. Future shards need individual checksums, bounded streaming and an ordered release manifest. Sharding must preserve the logical source instance. Keep the 511,962-document EnterpriseRAG-Bench retrieval, performance and RAG goal behind the [resource ladder](../resource-budget.md). Apply [Benchmark Regression Evaluation](../../PLANS.md#benchmark-regression-evaluation) when adding connectors or user corpora. Freeze baseline corpora, experiment inputs and serving recipes independently of deployment growth.
 
 ## Language Agnostic Architecture
 
@@ -59,7 +65,7 @@ The first experiments use English queries and documents. [Phase 2B](../../PLANS.
 
 1. Resolve authenticated principal and tenant, check corpus access and validate the query, filters and bounded page size. Pin a serving generation per request. Bind cursors to tenant, corpus, principal, query fingerprint and generation. Reject stale cursors on switch.
 2. Each retriever takes the same authorized scope and returns ranked candidates with document, version, optional chunk ID, method and score. Apply safe filters before selection where possible. Recheck current grants, membership, deletion and serving version in a batched primary read before fetching any text.
-3. Aggregate passage hits per document and version, retaining evidence offsets. For a first chunk experiment use maximum chunk score per method. Keep the first FTS baseline at document level. Break ties by stable document ID. Fuse ranked document lists only after deduplication.
+3. Aggregate passage hits per document and version, retaining evidence offsets. For a first chunk experiment use maximum chunk score per method. Keep the first FTS baseline at document level. For FTS break ties by the [logical identity hash](index-lifecycle.md#logical-corpus-identity) and finally by document UUID. Fuse ranked document lists only after deduplication.
 4. Rerank a bounded authorized set if enabled. Recheck before response assembly, including snippets and counts. Refill within a fixed work budget after filtering or return a shorter page. Never expose rejected counts or unfiltered metadata. Subsequent pages repeat current authorization.
 5. A direct read, a citation resolution and a tool call enter the same policy path. Evidence carries exact version and span. If evidence becomes unavailable, drop the affected claim or abstain. See [revocation limits](../security/threat-model.md).
 
