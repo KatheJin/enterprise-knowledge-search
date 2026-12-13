@@ -1,10 +1,10 @@
 # Architecture overview
 
-**[Accepted architecture](../adr/README.md).** Today only the offline audit runs. The first product milestone is a ranked list of readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
+**[Accepted architecture](../adr/README.md).** Today the offline audit and [application foundation](../development.md) run independently. The HTTP process exposes health routes only. The first product milestone is a ranked list of readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
 
 ## Deployment and module boundaries
 
-A Python modular monolith owns domain contracts and transactions. A FastAPI process serves interactive requests. A background worker imports documents and builds indexes outside request deadlines. Both run the same versioned domain code with separate database roles and bounded pools. PostgreSQL is the proposed first transactional store and search backend. SQLAlchemy and Alembic would handle persistence and schema evolution. React and TypeScript would consume a stable REST contract.
+The Python package separates the FastAPI entry point from settings, SQLAlchemy transaction handling and Alembic migrations. It uses PostgreSQL 16 with an empty application schema. A future background worker will reuse these modules under its own role and pool when imports and indexing arrive. No idle worker or queue is deployed. The diagram shows the target design, including the planned search backend and React/TypeScript client.
 
 ```mermaid
 flowchart TD

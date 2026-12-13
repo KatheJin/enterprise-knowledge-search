@@ -1,6 +1,6 @@
 # Delivery plan
 
-Phase 0 architecture is approved. The dataset audit is executable. Platform implementation starts with Task 001A. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
+Phase 0 architecture is approved. Task 001A delivers the application foundation for review. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
 
 ## Phase 0 — Architecture & Feasibility
 
@@ -10,8 +10,8 @@ Phase 0 architecture is approved. The dataset audit is executable. Platform impl
 
 ## Phase 1 — Static Retrieval MVP
 
-1. **Task 001A — engineering foundation.** After review, define a Python package layout for the modular monolith and worker, isolated settings, dependency locking, formatting, pytest and application CI. Specify a project-only Compose name, network, volumes and configurable free ports. Establish migrations and test database isolation before domain tables. A clean checkout must pass setup and tests without downloading data or altering neighboring services.
-2. Introduce tenant-scoped keys and current authorization at the first read and write. Import the Confluence slice and BEIR corpus through independent static connectors. Preserve external IDs and provenance. Replaying either import must create no duplicate identities or versions. Exclude questions and qrels from searchable content.
+1. **Task 001A — engineering foundation.** [Setup and acceptance](docs/development.md) cover locked packages, loopback health, structured request logs, role isolation, guarded migrations and CI. Require fresh runner integration tests, clean checkout setup and a separate Windows startup check within the resource budget. Record any deferred workstation checks. A worker process waits for an actual background job.
+2. **Task 001B — canonical persistence.** Introduce tenant-scoped keys, current authorization and denial tests at the first domain read and write. Define source identity, corpus membership, immutable versions and replay behavior with synthetic fixtures. Then add the Confluence and BEIR connectors in a separate increment. Preserve external IDs and provenance. Replaying either import must create no duplicate identities or versions. Exclude questions and qrels from searchable content.
 3. Build a PostgreSQL FTS generation and surface paginated document hits via FastAPI and a minimal React/TypeScript UI. Support explicit corpus switching and authorized reads.
 
 Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. A fresh database must migrate and load synthetic fixtures in CI.

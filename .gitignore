@@ -30,3 +30,6 @@ artifacts/
 *.tar.gz
 dsid_*.txt
 pgdata/
+.eks-secrets/
+.coverage
+htmlcov/

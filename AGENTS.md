@@ -2,7 +2,7 @@
 
 ## Scope
 
-- Read [PLANS.md](PLANS.md) and the relevant [decisions](docs/adr/README.md) before changing a boundary. Phase 0 covers the offline audit and design. Keep application scaffolding for Task 001A.
+- Read [PLANS.md](PLANS.md) and the relevant [decisions](docs/adr/README.md) before changing a boundary. The Phase 0 design is accepted. Task 001A covers health, configuration, isolation, migrations and tests. Domain tables begin in Task 001B.
 - Use a focused branch from a verified base. Inspect the working tree first and preserve unrelated edits. Keep changes reviewable, include the exact commands run and wait for review before merging. Never force-push.
 - Update public documentation in English. Separate implemented behavior, proposed designs, estimates and measured outcomes. Record unknown versions or rights explicitly.
 
@@ -10,7 +10,8 @@
 
 - Treat source inputs as read-only, external to the repository. Preserve exact external IDs and missing metadata. Keep documents, excerpts, questions, answers, judgments, raw identifiers, models, secrets, database files, logs and personal paths out of commits, test output and CI artifacts.
 - Use small synthetic inputs in temporary directories. Do not download full corpora or large models, invoke paid APIs, provision cloud resources or install system tools as part of the audit.
-- Use project-local environments. Do not alter global Git, Docker Desktop, WSL, OS security settings or neighboring services. Reserve host ports 5432, 8000, 3000 and 9090 for existing workloads. No database container is needed for Phase 0.
+- Use project-local environments. Do not alter global Git, Docker Desktop, WSL, OS security settings or neighboring services. Reserve host ports 5432, 8000, 3000 and 9090 for existing workloads. Use the [development guide](docs/development.md) for the dedicated Compose project. Check the resource budget before startup. If insufficient, defer the stack and leave other services alone.
+- Never overwrite .env or .eks-secrets, point migrations at an arbitrary URL, clean an existing database, remove volumes or run global Docker cleanup. Keep passwords and DSNs out of commands, output and commits. The test suite must use the dedicated test role and database. Never substitute SQLite for PostgreSQL acceptance.
 - Follow the [dataset policy](docs/datasets.md). Keep labels outside search. Never tune on test or count partially covered questions as full-corpus retrieval trials.
 
 ## Architecture invariants
@@ -30,4 +31,6 @@ git diff --cached --check
 git status --short
 ```
 
-The audit command requires the pinned external inputs. When unavailable, run the synthetic suite and explicitly report the missing real-data check. Compare both reports with the [reproduction steps](docs/datasets.md) before publishing. Inspect all staged paths and the complete staged diff for sensitive data. CI checks synthetic cases and consistency of the reviewed public summaries. It has no access to external inputs.
+The audit command requires the pinned external inputs. When unavailable, run the synthetic suite and explicitly report the missing real-data check. Compare both reports with the [reproduction steps](docs/datasets.md) before publishing. Inspect all staged paths and the complete staged diff for sensitive data. Audit CI has no access to external inputs.
+
+Install the application lock with hash checking. Run `python -m pip check`, `python -m ruff check .`, `python -m ruff format --check .` and `python -m pytest -q`. The full suite requires bootstrapped PostgreSQL. Report any offline-only run (`-m "not postgres"`) separately. Preserve standard-library audit discovery by keeping pytest modules under `tests/application/` without an `__init__.py`. Application CI exercises real migrations and loopback HTTP on temporary runner databases.

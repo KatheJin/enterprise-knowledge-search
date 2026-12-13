@@ -1,6 +1,6 @@
 # Canonical document model
 
-This is a design contract, with physical schema and migrations deferred to Phase 1. All tenant-owned keys and foreign keys carry `tenant_id`, even when the local ID is a UUID. Derive tenant scope from verified membership before resolving a source or corpus.
+Task 001A creates an empty `eks` schema and stores the Alembic revision in `eks_meta`. The domain relations below are design contracts for Task 001B and later. All tenant-owned keys and foreign keys carry `tenant_id`, even when the local ID is a UUID. Derive tenant scope from verified membership before resolving a source or corpus.
 
 ## Identity and relationships
 
