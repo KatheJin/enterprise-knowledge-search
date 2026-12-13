@@ -13,13 +13,15 @@ Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/
 1. **Task 001A — engineering foundation.** [Setup and acceptance](docs/development.md) cover locked packages, loopback health, structured request logs, role isolation, guarded migrations and CI. [Windows verification](docs/reports/windows-qualification.md) includes recovery after interrupted first startup. Keep clean runner tests independent of workstation data. A worker process waits for an actual background job.
 2. **Task 001B — canonical persistence.** The [physical model](docs/architecture/data-model.md) and internal services implement tenant-scoped identity, corpus membership, immutable versions, idempotent observations and live authorization. See [ADR 0005](docs/adr/0005-canonical-persistence.md), forced RLS, the local management boundary and [qualification results](docs/reports/canonical-persistence.md).
 3. **Task 001C — static ingestion, accepted.** [Two bounded adapters](docs/static-ingestion.md) submit canonical events to the same writer. Inspect [Windows evidence](docs/reports/static-ingestion.md) for file integrity, interrupted import recovery, replay counts, authorized reads and measured costs. Evaluation questions and labels remain outside the corpus.
-4. **Task 001D — PostgreSQL FTS, accepted in [PR #5](https://github.com/KatheJin/enterprise-knowledge-search/pull/5).** The [local search service](docs/architecture/lexical-retrieval.md) provides generation-scoped document retrieval with live permissions and signed pagination. Review the [quality baseline](docs/reports/scifact-fts.md) and [observed plans and costs](docs/reports/lexical-performance.md). The [GIN investigation](docs/reports/gin-plans.md) records the security and cost constraints. Search REST endpoints and a web UI remain future work.
+4. **Task 001D — PostgreSQL FTS, accepted in [PR #5](https://github.com/KatheJin/enterprise-knowledge-search/pull/5).** The [local search service](docs/architecture/lexical-retrieval.md) provides generation-scoped document retrieval with live permissions and signed pagination. Review the [quality baseline](docs/reports/scifact-fts.md) and [observed plans and costs](docs/reports/lexical-performance.md). The [GIN investigation](docs/reports/gin-plans.md) records the security and cost constraints. The same engine powers subsequent interfaces.
 
 Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. A fresh database must migrate and load synthetic fixtures in CI.
 
 **Task 001E.** [Corpus selection and local management](docs/corpora.md) add live coverage, isolated workspaces and stable logical source keys.
 
 **Task 001F.** [Operator qualification](docs/architecture/index-lifecycle.md#task-001f-operator-qualification) covers stale snapshot rejection, interruption review, publication and rollback.
+
+**Task 001G.** The [authenticated local API](docs/local-api.md) reuses the reader assignments and live services. The default entry point remains health-only.
 
 ## Phase 1.5 — Document Processing & Local Knowledge Base
 

@@ -1,6 +1,6 @@
 # Document-level PostgreSQL retrieval
 
-Task 001D uses PostgreSQL 16 native full-text search. The service and index operator have no dependency on BEIR, Confluence or a particular source layout. Only the Windows harness selects benchmark identities, verifies archives and resolves evaluation data. The HTTP application continues to expose only health routes.
+Task 001D uses PostgreSQL 16 native full-text search. The service and index operator have no dependency on BEIR, Confluence or a particular source layout. Only the Windows harness selects benchmark identities, verifies archives and resolves evaluation data. The [workstation API](../local-api.md) now shares the same search service.
 
 ## Local use
 
