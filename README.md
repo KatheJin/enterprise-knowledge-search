@@ -1,8 +1,59 @@
 # Enterprise Knowledge Search Platform
 
-**Under Active Development · Phase 1 — PostgreSQL lexical retrieval**
+**Phase 1 · Static Retrieval MVP · Windows qualified**
 
-This project aims to let people search across enterprise sources while respecting current access permissions. The first milestone is reproducible document retrieval. Generated answers and Model Context Protocol (MCP) tools will use the same retrieval and authorization services later.
+Search authorized documents in a local React workspace, through the REST API or from the command line. PostgreSQL checks live access and document versions for each page. The [Windows qualification](docs/reports/static-mvp.md) covers 5,372 documents and reproduces 807 frozen SciFact rankings.
+
+![Local search workspace showing the SciFact index and corpus selector](docs/screenshots/library.png)
+
+[Sign-in screen](docs/screenshots/signin.png) · [Mobile view](docs/screenshots/mobile.png) · [Web client guide](docs/web-client.md) · [API contract](docs/local-api.md)
+
+## Start the local workspace
+
+On the qualified Windows checkout, use the existing virtual environment, local credentials, healthy project PostgreSQL and built web client. Check [available resources](docs/resource-budget.md) and confirm the configured API port is free. From the repository root run the following commands.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m tools.corpora list
+& $python -m eks --library
+```
+
+Open `http://127.0.0.1:8001/` after your own server starts. If you changed the API port, use that port instead. Enter the private web key from `.eks-bindings/web_login`. Keep the key out of the command line and logs. Select a corpus, try a suggested keyword, and open a result. Stop the server with Ctrl+C.
+
+On a fresh installation follow [Python and PostgreSQL setup](docs/development.md), [static ingestion](docs/static-ingestion.md) and [first index publication](docs/architecture/lexical-retrieval.md#first-build-or-intentional-rebuild) in order. Real inputs and credentials are external to Git. Skip those provisioning steps for an existing installation. Before first web use install the npm lock with Node 22 or later, build and create a dedicated local web key. Rebuild after frontend updates.
+
+```powershell
+npm.cmd --prefix web ci --ignore-scripts --no-audit --no-fund
+npm.cmd --prefix web run build
+& $python -m tools.pair
+```
+
+## Phase 1 architecture
+
+```mermaid
+flowchart LR
+  Files[Verified static inputs] --> Adapters[Two connectors] --> Write[Canonical write service]
+  Write --> Store[(PostgreSQL 16 with forced RLS)]
+  Store --> Build[Snapshot and index operator]
+  Build --> Index[(Active FTS generation)]
+  React[React and TypeScript] --> API[FastAPI loopback and web login]
+  API --> Library[Authorized corpus selection]
+  Library --> Services[Search and document services]
+  CLI[Local CLI] --> Services
+  Eval[Private evaluator] --> Services
+  Services --> Auth[Live authorization]
+  Auth --> Store
+  Services --> Index
+  Services --> Store
+```
+
+## Limits of this release
+
+- One trusted local reader profile uses short-lived sessions. Production authentication, remote hosting and multi-user administration remain open.
+- The two fixed benchmark adapters accept up to 64 MiB per input. A new [private corpus](docs/corpora.md) starts empty. General file import is planned.
+- English document-level FTS uses `ts_rank`. The [GIN investigation](docs/reports/gin-plans.md) found a scan under the current security predicate. No large-scale latency claim follows from this sample.
+- Index operations are explicit. Retained generations consume storage. A stale generation can temporarily omit changed documents. Rollback cannot restore access.
+- No chat, generated answers or model service runs here.
 
 ## What runs today
 
@@ -53,7 +104,7 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
-The [React web client](docs/web-client.md) now uses the same API. [Phase 1.5](PLANS.md#phase-15--document-processing--local-knowledge-base) extends the shared platform to ordinary documents. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+[Phase 1.5](PLANS.md#phase-15--document-processing--local-knowledge-base) extends the shared platform to ordinary documents. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 
