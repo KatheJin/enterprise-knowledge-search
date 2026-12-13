@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "phase0-confluence-0002-scifact",
+  "files": {
+    "confluence_slice_0002.zip": {
+      "dataset": "EnterpriseRAG-Bench",
+      "bytes": 883322,
+      "sha256": "ecb4e395f710f0eef8332b1e27182c00223da847945a010c10078b3e0c693024"
+    },
+    "questions.jsonl": {
+      "dataset": "EnterpriseRAG-Bench",
+      "bytes": 764927,
+      "sha256": "f9524b9157cd43aae36b99333a124738804306ea6d07f332d49faa6d3d147905"
+    },
+    "scifact.zip": {
+      "dataset": "BEIR/SciFact",
+      "bytes": 2816079,
+      "sha256": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+      "published_md5": "5f7d1de60b170fc8027bb7898e2efca1"
+    }
+  },
+  "datasets": {
+    "EnterpriseRAG-Bench": {
+      "publisher": "Onyx",
+      "release": "v1.0.0",
+      "source": "https://github.com/onyx-dot-app/EnterpriseRAG-Bench/releases/tag/v1.0.0",
+      "checksums": "https://api.github.com/repos/onyx-dot-app/EnterpriseRAG-Bench/releases/tags/v1.0.0",
+      "checksum_basis": "GitHub release asset sizes and SHA-256 digests",
+      "license": "MIT",
+      "license_sources": [
+        "https://huggingface.co/datasets/onyx-dot-app/EnterpriseRAG-Bench",
+        "https://github.com/onyx-dot-app/EnterpriseRAG-Bench/blob/main/LICENSE"
+      ],
+      "redistribution": "Retain copyright and permission notices for copies or substantial portions. Keep benchmark data out of training corpora.",
+      "use": "Slice diagnostics only"
+    },
+    "BEIR/SciFact": {
+      "publisher": "BEIR, adapted from AllenAI SciFact",
+      "release": null,
+      "source": "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip",
+      "checksums": "https://github.com/beir-cellar/beir/wiki/Datasets-available",
+      "checksum_basis": "Published MD5 matched. SHA-256 and size pinned locally. Numbered ZIP release and official SHA-256 unconfirmed.",
+      "license": null,
+      "license_sources": [
+        "https://github.com/allenai/scifact/blob/master/LICENSE.md",
+        "https://huggingface.co/datasets/BeIR/scifact"
+      ],
+      "redistribution": "Unconfirmed for the ZIP as a whole. Original claims and annotations CC BY 4.0, abstracts ODC-By 1.0. BEIR card declares CC BY-SA 4.0. Do not redistribute.",
+      "use": "Develop on train with validation held out. Reserve test for frozen runs."
+    }
+  },
+  "repository_policy": "No dataset redistribution. Publish only reviewed aggregates and synthetic test inputs."
+}
