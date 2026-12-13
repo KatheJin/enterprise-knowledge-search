@@ -1,16 +1,28 @@
 # Enterprise Knowledge Search Platform
 
-**Under Active Development · Phase 0 — Architecture & Feasibility**
+**Under Active Development · Phase 1 — Application Engineering Foundation**
 
 This project aims to let people search across enterprise sources while respecting current access permissions. The first milestone is reproducible document retrieval. Generated answers and Model Context Protocol (MCP) tools will use the same retrieval and authorization services later.
 
 ## What runs today
 
+The Python application exposes two loopback health endpoints. `GET /health/live` tests the process. `GET /health/ready` checks a scoped PostgreSQL 16 connection, project identity, role and migration revision. The foundation includes transactional sessions, Alembic, structured request logs and independent development and test databases. Search and document APIs are still planned.
+
+See the [developer setup and verification guide](docs/development.md) for the locked environment, Windows resource checks and first startup. A clean checkout can run the offline subset with Python 3.12.
+
+```powershell
+python -m venv .venv  # Only when the project environment does not yet exist
+.\.venv\Scripts\python.exe -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+.\.venv\Scripts\python.exe -m pytest -q -m "not postgres"
+```
+
+## Offline dataset audit
+
 A read-only Python 3.12 audit checks three local files against a [dataset manifest](docs/dataset-manifest.json). It verifies archive integrity, measures text quality, checks relevance labels and reports overlap between evaluation splits. The repository includes synthetic tests and [aggregate results](docs/reports/dataset-audit.md). No datasets are bundled.
 
 Only **1 of 500** EnterpriseRAG-Bench questions has all its labeled documents in the 189-document slice. Treat it as an ingestion sample. BEIR SciFact has complete references, but train and test share two exact query texts. See the [evaluation rules](docs/datasets.md) before using either dataset.
 
-## Run locally
+### Run the audit
 
 From the repository root with Python 3.12 on your path, run the synthetic suite without external data, services or third-party packages.
 
@@ -28,11 +40,14 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
-Phase 1 targets two static connectors, a canonical document model, tenant isolation, corpus selection, PostgreSQL full-text search, a search API and a minimal web UI. None of these services is available yet. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+Further Phase 1 work covers a canonical document model, tenant isolation, two static connectors, corpus selection, PostgreSQL full-text search, a search API and a minimal web UI. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+
+The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 
 | To review | Start here |
 | --- | --- |
 | Milestones and next task | [Roadmap](PLANS.md) |
+| Application verification | [Windows qualification](docs/reports/windows-qualification.md) |
 | Boundaries and ranking | [Architecture](docs/architecture/overview.md) |
 | Identity and rollback | [Data model](docs/architecture/data-model.md) · [Index lifecycle](docs/architecture/index-lifecycle.md) |
 | Access and revocation | [Threat model](docs/security/threat-model.md) |

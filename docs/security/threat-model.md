@@ -1,6 +1,6 @@
 # Threat model and authorization contract
 
-**Design for implementation and testing.** No production access control has been deployed in Phase 0. The first platform read must carry an authenticated tenant, principal and action. Deny by default when identity, membership, policy, visibility or freshness cannot be established.
+**Accepted design for implementation and testing.** Task 001A implements separate database roles, protected migration targets and health-only endpoints. See [role boundaries](../development.md). No domain tables, tenant policies, authentication or production authorization exist yet. The first domain read must carry an authenticated tenant, principal and action. Deny by default when identity, membership, policy, visibility or freshness cannot be established.
 
 ## Assets and boundaries
 

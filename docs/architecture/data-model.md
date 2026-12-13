@@ -1,6 +1,6 @@
 # Canonical document model
 
-This is a design contract, with physical schema and migrations deferred to Phase 1. All tenant-owned keys and foreign keys carry `tenant_id`, even when the local ID is a UUID. Derive tenant scope from verified membership before resolving a source or corpus.
+Task 001A creates an empty `eks` schema and stores the Alembic revision in `eks_meta`. The domain relations below are design contracts for Task 001B and later. All tenant-owned keys and foreign keys carry `tenant_id`, even when the local ID is a UUID. Derive tenant scope from verified membership before resolving a source or corpus.
 
 ## Identity and relationships
 
@@ -33,6 +33,14 @@ Corpus ──< Membership >───┘                └──< Observation >�
 - Compare with the current version inside the write transaction. Replaying the same event records at most one observation per idempotency key. A meaningful metadata change creates a version even when the body hash stays constant. A later reversion to an old body is a new revision. ACL changes update policy separately.
 - Keep source metadata nullable. A filename slug may be a derived display label with provenance. Never use it to invent a title, author, URL, time, owner or permission. Store ingestion timestamps separately. An absent ACL supplies no grant. An explicit local benchmark corpus grant must come from an administrator.
 - Tombstone a removed document immediately on confirmed deletion. Never silently reuse a tombstone for an unrelated upstream object. Retention and physical erasure can remove version payloads and derived data. A reference to erased evidence becomes unavailable.
+
+### Language and Unicode
+
+Store the original decoded Unicode title and body with each version, preserving case, punctuation, combining characters and script. Compute the canonical content hash before any analyzer-specific transformation. Keep normalized forms, tokens and embeddings in derived projections. A projection that changes text length must map its matches back to code-point offsets in the original version so citations remain verifiable.
+
+Source language metadata may be absent or explicitly unknown. Keep missing values null and preserve any supplied language value with its provenance. Never infer English from a missing value. If detection is introduced, keep its prediction, confidence and detector revision separate from source metadata. A changed prediction or retrieval configuration alone cannot create a new canonical version.
+
+Neither language nor script participates in document identity, corpus selection, permissions or the public API contract. Test round trips for English, Chinese, Japanese, mixed scripts and combining characters, including a case with no language label.
 
 ### Example mappings
 

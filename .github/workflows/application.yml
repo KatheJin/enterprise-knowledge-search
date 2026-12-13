@@ -1,0 +1,49 @@
+name: Application
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install locked wheels
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+          python -m pip check
+      - name: Check source and offline tests
+        run: |
+          python -m ruff check .
+          python -m ruff format --check .
+          python -m pytest -q -m "not postgres" tests/application
+      - name: Initialize fresh runner databases
+        run: |
+          python -m tools.init_local
+          python -m tools.smoke --offline
+          docker compose -p eks-foundation -f compose.yaml up -d --wait --wait-timeout 120 postgres
+          docker compose -p eks-foundation -f compose.yaml exec -T postgres postgres --version
+          docker compose -p eks-foundation -f compose.yaml ps
+      - name: Migrate and probe the ephemeral development database
+        run: |
+          python -m alembic upgrade head
+          python -m alembic current
+          python -m tools.smoke
+      - name: Run complete suite with isolated test database
+        env:
+          EKS_ENVIRONMENT: test
+        run: |
+          python -m pytest -q
+          python -m tools.smoke
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}'

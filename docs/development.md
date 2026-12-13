@@ -1,0 +1,100 @@
+# Application foundation
+
+Task 001A supports Python 3.12 on Windows AMD64 and Linux x86-64. Run commands from the repository root. The offline dataset audit remains independent. Application tests need no source datasets.
+
+## Install and verify the lock
+
+Use the existing project environment if available. On a clean checkout create one with `py -3.12 -m venv .venv`. Linux CI uses the selected Python 3.12 interpreter directly.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+& $python -m pip check
+& $python -m ruff check .
+& $python -m ruff format --check .
+& $python -m pytest -q -m "not postgres"
+& $python -S -m unittest discover -s tests -v
+```
+
+[Direct constraints](../requirements.in) select FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy 2.0, Psycopg 3 binary wheels, Alembic, pytest, HTTPX2 for Starlette's test client and Ruff. Synchronous SQLAlchemy keeps the transaction boundary explicit. FastAPI executes the blocking readiness handler in a thread. Binary Psycopg avoids a host compiler and global libpq changes.
+
+The [lock](../requirements.lock) pins direct and transitive versions and approved SHA-256 wheel hashes. [pip hash checking](https://pip.pypa.io/en/stable/topics/secure-installs/) verifies each install. No global dependency manager is needed. To intentionally refresh, review the constraints, run the following on Windows AMD64, inspect the lock diff and rerun both platforms from clean environments.
+
+```powershell
+New-Item -ItemType Directory -Force artifacts | Out-Null
+& $python -m pip --isolated install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple -r requirements.in --report artifacts/resolution.json
+& $python -m tools.lock_dependencies
+```
+
+The helper retains the Windows hashes and reads corresponding manylinux wheel hashes from PyPI. Check platform markers when dependencies change. CI independently verifies the Linux installation.
+
+## First local startup
+
+1. Check that this checkout has no existing project volume or credentials before initialization. Keep the Docker context local. Leave unrelated projects and host ports 5432, 8000, 3000 and 9090 untouched.
+2. Run `python -m tools.init_local` using the project interpreter as shown below. It copies `.env.example` only if `.env` is absent. It creates six random local files in `.eks-secrets` once. Protect the checkout with host file permissions. Keep credentials paired with the volume. Never commit or print them.
+3. Review `.env` and adjust the two distinct loopback ports if needed. `EKS_ENVIRONMENT` accepts `development` or `test`. Process variables override the root dotenv file. Missing fields, reserved ports, invalid values and an attempted production configuration fail validation. Production requires a separate identity, secret delivery, network and TLS design. Do not supply a DSN, `PGSERVICE`, `PGHOSTADDR` or `PGOPTIONS`.
+4. Compose assigns the project bridge a private IPv4 subnet, defaulting to `10.246.210.0/28`. To override it, set `EKS_DB_SUBNET` to an unused, aligned private /28 in the project's `.env`. Existing configurations can omit this setting. The Windows guard checks the rendered Compose subnet against Docker networks, Windows routes and the main IPv4 routing tables of running WSL distributions. It ignores default routes. Recheck if VPN or network configuration changes.
+5. Use the Windows preflight below. It requires a local Docker Desktop named pipe and checks credentials, listeners, live containers, memory, disk and resource names. The minimum is 2.5 GiB on Windows, 1.5 GiB estimated Docker headroom and 31 GiB free on the project drive. The [resource budget](resource-budget.md) explains the limits of the Docker estimate. On failure leave other applications running. By default the script refuses any existing project volume, container or network.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m tools.init_local
+& .\scripts\start-db.ps1
+```
+
+The [Compose file](../compose.yaml) pins the [official PostgreSQL image](https://hub.docker.com/_/postgres) to 16.16-bookworm by digest. One server uses project `eks-foundation`, network `eks-foundation_database` and volume `eks-foundation_pgdata`. It binds only `127.0.0.1:5433` by default and caps memory at 512 MiB and CPU at one core. PostgreSQL has 64 MiB shared buffers and at most 24 connections. No vector extension is installed.
+
+The official entrypoint runs [bootstrap SQL](../infra/postgres/01-bootstrap.sql) only on empty data storage. If bootstrap fails, stop and investigate. A restart does not replay initialization. Never reset a volume to fix authentication. On subsequent runs verify ownership, budget and port availability before starting a stopped project container with `docker compose -p eks-foundation -f compose.yaml start postgres`. Skip startup if it is already healthy.
+
+### Interrupted first creation
+
+If Compose created **only** the named volume before network creation failed, keep the original credentials. Correct any subnet conflict at the project level. Avoid concurrent Compose operations. Run the explicit recovery mode from the same checkout.
+
+```powershell
+& .\scripts\start-db.ps1 -ResumeEmptyVolume
+```
+
+The same resource checks apply. The guard rejects an existing project container or network and verifies the exact volume name, local driver, scope, absence of driver options, Compose project and volume labels. It checks all containers for references before and after inspection and compares the volume creation time. A temporary network-disabled helper uses the cached pinned PostgreSQL image with a read-only mount and copying disabled. It checks for any entry, including hidden files, without starting PostgreSQL or listing names. Missing permissions, missing tools, an unexpected owner, a nonempty directory or a failed check stop startup. Never use this mode to repair a database with existing files.
+
+## Migrate, test and exercise real HTTP
+
+Use only the newly bootstrapped project databases. Check that the local environment selects `development` for the first upgrade. The suite explicitly switches to the test login and migrates only `eks_test`. Keep the same terminal and interpreter.
+
+```powershell
+& $python -m alembic upgrade head
+& $python -m alembic current
+& $python -m pytest -q
+& $python -m tools.smoke --offline
+& $python -m tools.smoke
+docker compose -p eks-foundation -f compose.yaml ps
+docker stats --no-stream eks-foundation-postgres-1
+docker ps --filter name=statusmonitor --format '{{.Names}} {{.Status}}'
+```
+
+Stop on a failed command. The smoke check starts a short-lived Uvicorn child, sends loopback HTTP requests and terminates only that child. The `--offline` variant points that process at a bound, non-listening loopback port and expects 503 from readiness without affecting PostgreSQL. To keep the API running, use `python -m eks` with the same interpreter. Default address is `127.0.0.1:8001`. Check from another terminal with `Invoke-RestMethod http://127.0.0.1:8001/health/live` and `Invoke-RestMethod http://127.0.0.1:8001/health/ready`. Stop it with Ctrl+C.
+
+| Endpoint | Success | Failure |
+| --- | --- | --- |
+| `GET /health/live` | HTTP 200, `{"status":"live"}` | A stopped process has no listener. |
+| `GET /health/ready` | HTTP 200, `{"status":"ready"}` | HTTP 503, `{"status":"not_ready"}` for an unavailable database, rejected identity or missing/wrong revision. |
+
+Logs contain a generated request ID, route template, status and duration. The response carries `X-Request-ID` and disables caching. URLs, query strings, inbound request IDs, passwords and exception messages stay out of the application request log. No business or interactive documentation routes are exposed.
+
+## Database boundaries
+
+| Principal | Responsibilities |
+| --- | --- |
+| `eks_bootstrap` | Container initialization only. Owns the two new databases and sets a random cluster marker. The application never loads its password. |
+| `eks_{dev,test}_owner` | NOLOGIN schema owner. Can create schemas only in its assigned database. Owns `eks_meta` and the migrated `eks` schema. |
+| `eks_{dev,test}_migrator` | Restricted login with explicit [role switching](https://www.postgresql.org/docs/16/role-membership.html). Uses a nonpooled connection and `SET LOCAL ROLE` inside the migration transaction. |
+| `eks_{dev,test}_runtime` | Non-owner, no elevated administration or RLS bypass, no migration membership. Only CONNECT to its assigned project database, schema USAGE and SELECT on the revision table. No domain tables exist. |
+
+`eks/settings.py` derives database and role names from the environment. The runtime opens only its role credential and the cluster identity file. Local operators with filesystem access to all secret files remain trusted. Compose mounts each secret into the database container. Production will need separate secret delivery per process.
+
+`eks/database.py` caps each runtime pool at three connections with no overflow, two-second checkout and connect timeouts, pre-ping and bounded SQL statement and lock waits. Each unit of work closes the session after commit or rollback. Shutdown disposes the pool. A future worker will use a separate bounded engine when its first job exists.
+
+Alembic has no configurable target URL. Before any DDL it checks the server major, exact database, project marker, schema ownership, login and role attributes. Offline DDL and destructive downgrade are disabled. The initial revision creates an empty schema and read grants for the revision probe. Keep `EXPECTED_REVISION` synchronized with future migrations. The database comment helps catch accidental targeting. Authentication still requires a role-specific password.
+
+## CI and evidence
+
+Both workflows run on PRs into main and pushes to main. The audit job uses the standard library alone. The application workflow installs the hash-locked wheels on an ephemeral runner and creates a dedicated fresh PostgreSQL server. It migrates and probes development, runs real transaction and denial tests in test, then probes test over TCP. The runner is discarded after the job. This evidence is separate from local Windows startup and capacity checks.

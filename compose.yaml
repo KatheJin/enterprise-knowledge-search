@@ -1,0 +1,45 @@
+name: eks-foundation
+services:
+  postgres:
+    image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    mem_limit: 512m
+    cpus: 1.0
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=24"]
+    environment:
+      POSTGRES_USER: eks_bootstrap
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    ports:
+      - "127.0.0.1:${EKS_DB_PORT:?Set EKS_DB_PORT in .env}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+    secrets: [bootstrap, cluster_id, dev_migrator, dev_runtime, test_migrator, test_runtime]
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "eks_bootstrap", "-d", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+networks:
+  database:
+    ipam:
+      config:
+        - subnet: "${EKS_DB_SUBNET:-10.246.210.0/28}"
+secrets:
+  bootstrap:
+    file: ./.eks-secrets/bootstrap
+  cluster_id:
+    file: ./.eks-secrets/cluster_id
+  dev_migrator:
+    file: ./.eks-secrets/dev_migrator
+  dev_runtime:
+    file: ./.eks-secrets/dev_runtime
+  test_migrator:
+    file: ./.eks-secrets/test_migrator
+  test_runtime:
+    file: ./.eks-secrets/test_runtime
