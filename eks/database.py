@@ -10,7 +10,7 @@ from sqlalchemy.pool import NullPool
 
 from eks.settings import Settings
 
-EXPECTED_REVISION = "0006_lifecycle"
+EXPECTED_REVISION = "0007_originals"
 
 
 def build_engine(settings: Settings, *, migration: bool = False) -> Engine:

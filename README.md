@@ -8,6 +8,8 @@ Search authorized documents in a local React workspace, through the REST API or 
 
 [Sign-in screen](docs/screenshots/signin.png) · [Mobile view](docs/screenshots/mobile.png) · [Web client guide](docs/web-client.md) · [API contract](docs/local-api.md)
 
+For personal documents, follow the [private workspace guide](docs/knowledge-base.md). Check [format limits](docs/architecture/file-processing.md) before selecting files.
+
 ## Start the local workspace
 
 On the qualified Windows checkout, use the existing virtual environment, local credentials, healthy project PostgreSQL and built web client. Check [available resources](docs/resource-budget.md) and confirm the configured API port is free. From the repository root run the following commands.
