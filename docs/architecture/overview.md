@@ -1,0 +1,64 @@
+# Architecture overview
+
+**Proposed design for review.** Today only the offline audit runs. The first product milestone is a ranked list of readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
+
+## Deployment and module boundaries
+
+A Python modular monolith owns domain contracts and transactions. A FastAPI process serves interactive requests. A background worker imports documents and builds indexes outside request deadlines. Both run the same versioned domain code with separate database roles and bounded pools. PostgreSQL is the proposed first transactional store and search backend. SQLAlchemy and Alembic would handle persistence and schema evolution. React and TypeScript would consume a stable REST contract.
+
+```mermaid
+flowchart TD
+  A[Static files or remote sources] --> B[Connector]
+  B --> C[Worker and canonical writer]
+  C --> D[(Canonical versions and corpus membership)]
+  D --> E[Generation builder]
+  E --> F[(Search projections)]
+  UI[Web UI] --> REST[REST adapter]
+  REST --> S[Search and read services]
+  MCP[MCP adapter] --> S
+  G[RAG orchestrator] --> S
+  S --> P[Authorization service]
+  P --> L[(Current grants and live state)]
+  S --> R[Retrieval adapters]
+  R --> F
+  S --> D
+  V[Offline evaluator] --> S
+  J[Judgments and split registry] --> V
+```
+
+Arrows indicate dependencies or data flow. The authorization service also gates worker actions and evidence reads. A search projection may identify candidates. Only the application services can release results.
+
+| Boundary | Stable contract | What can change independently |
+| --- | --- | --- |
+| Source | A connector streams typed upserts or explicit deletes with a source instance, external ID, provenance and cursor. It owns authentication to the upstream source, parsing and retry semantics. | Static export, BEIR JSONL, later remote APIs |
+| Dataset | A release pins inputs and optional judgments. Import maps source records into the [canonical model](data-model.md). Evaluation resolves external IDs separately. | Release, corpus composition, train and test labels |
+| Storage engine | Repository, generation writer and retriever interfaces carry scoped identifiers, filters, version references and result scores. Transactions and backend capabilities are explicit. | PostgreSQL FTS, a later BM25 implementation or pgvector |
+
+Neither REST, MCP, the web UI, search nor RAG parses a dataset filename or qrels row. A new connector must pass common identity, replay and deletion tests. A new retrieval backend must pass the same scope, version and denial tests or remain disabled. Keep the queue in PostgreSQL initially. Revisit independent services or infrastructure only after measuring a bottleneck.
+
+## Search contract
+
+1. Resolve authenticated principal and tenant, check corpus access and validate the query, filters and bounded page size. Pin a serving generation per request. Bind cursors to tenant, corpus, principal, query fingerprint and generation. Reject stale cursors on switch.
+2. Each retriever takes the same authorized scope and returns ranked candidates with document, version, optional chunk ID, method and score. Apply safe filters before selection where possible. Recheck current grants, membership, deletion and serving version in a batched primary read before fetching any text.
+3. Aggregate passage hits per document and version, retaining evidence offsets. For a first chunk experiment use maximum chunk score per method. Keep the first FTS baseline at document level. Break ties by stable document ID. Fuse ranked document lists only after deduplication.
+4. Rerank a bounded authorized set if enabled. Recheck before response assembly, including snippets and counts. Refill within a fixed work budget after filtering or return a shorter page. Never expose rejected counts or unfiltered metadata. Subsequent pages repeat current authorization.
+5. A direct read, a citation resolution and a tool call enter the same policy path. Evidence carries exact version and span. If evidence becomes unavailable, drop the affected claim or abstain. See [revocation limits](../security/threat-model.md).
+
+## Retrieval experiments
+
+| Stage | Contract and comparison |
+| --- | --- |
+| Keyword | Deterministic exact-term or phrase matching for diagnostics. Record tokenizer, language, case and field rules. |
+| PostgreSQL FTS | Version the text search configuration, title/body weighting, `tsvector` generation, query parser and ranking function. [PostgreSQL ranking](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-RANKING) offers `ts_rank` and cover-density `ts_rank_cd`. Neither implements BM25. |
+| BM25 | Implement or adopt a separately verified scorer. Pin analyzer, document frequency statistics, average length, IDF variant, k1 and b per corpus generation. Check a hand-computed fixture. |
+| Vector | Pin embedding model revision, tokenizer, chunking, dimensions, normalization and distance. Establish exact search before measuring approximate-index recall and costs. |
+| Hybrid | Start with reciprocal rank fusion over document ranks. Record candidate depths, rank constant and weights. Raw scores from different methods have different scales. |
+| Reranking | Score authorized query–passage pairs within a bounded top set. Compare document quality, evidence quality and tail latency with the same candidate pool. |
+
+## Evaluation contract
+
+Keep query text and judgments outside ingestion. Resolve a judgment by release, source and external ID to one document. Reject ambiguous mappings or report ineligible questions under the [dataset rules](../datasets.md). Use an explicitly authorized evaluation principal and a fixed corpus. Measure permission-filtered scenarios separately, recording the eligible denominator.
+
+For each run record the Git revision, runtime, hardware, release hashes, split and eligibility policy, corpus membership digest, generation, analyzer, chunker, models, parameters, seed, query count and tie rule. Preserve exact ranked IDs privately for replay. Publish reviewed aggregates.
+
+Report macro Recall@10, MRR@10 and nDCG@10 at document level for queries with positive judgments. Recall counts distinct judged positives recovered over all positives. Reciprocal rank uses the first positive, zero if missing. Use logarithmic discount and exponential gain for nDCG relative to the ideal ranking. Record how unjudged results are treated, exclusions, per-method failures and p50/p95 latency. Failed queries stay in the denominator with zero credit. Document judgments cannot prove span support. Measure citation correctness against separate evidence labels or a reviewed sample.

@@ -1,0 +1,171 @@
+{
+  "encoding": "UTF-8 (strict)",
+  "enterprise": {
+    "coverage": {
+      "full": 1,
+      "none": 467,
+      "partial": 2,
+      "unlabeled": 30
+    },
+    "distinct_expected_ids": 722,
+    "distinct_matched_ids": 3,
+    "documents": {
+      "characters": {
+        "max": 18912,
+        "mean": 10255.24,
+        "min": 1556,
+        "p50": 9794,
+        "p95": 15559
+      },
+      "duplicate_ids": 0,
+      "duplicate_texts": 0,
+      "empty_texts": 0,
+      "errors": {},
+      "invalid_ids": 0,
+      "records": 189,
+      "unique_ids": 189
+    },
+    "expected_references": 741,
+    "matched_references": 3,
+    "question_types": {
+      "basic": 175,
+      "completeness": 20,
+      "conflicting_info": 20,
+      "constrained": 30,
+      "high_level": 10,
+      "info_not_found": 20,
+      "intra_document_reasoning": 40,
+      "miscellaneous": 20,
+      "project_related": 40,
+      "semantic": 125
+    },
+    "questions": {
+      "characters": {
+        "max": 457,
+        "mean": 195.44,
+        "min": 46,
+        "p50": 184,
+        "p95": 320
+      },
+      "duplicate_ids": 0,
+      "duplicate_texts": 0,
+      "empty_texts": 0,
+      "errors": {},
+      "invalid_ids": 0,
+      "records": 500,
+      "unique_ids": 500
+    },
+    "raw_references": 742,
+    "repeated_references": 1,
+    "source_types": {
+      "confluence": 114,
+      "fireflies": 25,
+      "github": 60,
+      "gmail": 55,
+      "google_drive": 60,
+      "hubspot": 34,
+      "jira": 100,
+      "linear": 58,
+      "slack": 79
+    },
+    "valid": true
+  },
+  "files": {
+    "confluence_slice_0002.zip": {
+      "bytes": 883322,
+      "errors": {},
+      "exists": true,
+      "sha256": "ecb4e395f710f0eef8332b1e27182c00223da847945a010c10078b3e0c693024",
+      "zip": {
+        "crc": "passed",
+        "entries": 189,
+        "expanded_bytes": 1942400,
+        "largest_member_bytes": 18934,
+        "max_ratio": 3.16,
+        "preflight": "passed"
+      }
+    },
+    "questions.jsonl": {
+      "bytes": 764927,
+      "errors": {},
+      "exists": true,
+      "sha256": "f9524b9157cd43aae36b99333a124738804306ea6d07f332d49faa6d3d147905"
+    },
+    "scifact.zip": {
+      "bytes": 2816079,
+      "errors": {},
+      "exists": true,
+      "md5": "5f7d1de60b170fc8027bb7898e2efca1",
+      "sha256": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+      "zip": {
+        "crc": "passed",
+        "entries": 6,
+        "expanded_bytes": 8336188,
+        "largest_member_bytes": 8106566,
+        "max_ratio": 4.26,
+        "preflight": "passed"
+      }
+    }
+  },
+  "manifest_id": "phase0-confluence-0002-scifact",
+  "schema_version": 1,
+  "scifact": {
+    "documents": {
+      "characters": {
+        "max": 10000,
+        "mean": 1401.08,
+        "min": 174,
+        "p50": 1330,
+        "p95": 2323
+      },
+      "duplicate_ids": 0,
+      "duplicate_texts": 0,
+      "empty_texts": 0,
+      "errors": {},
+      "invalid_ids": 0,
+      "records": 5183,
+      "unique_ids": 5183
+    },
+    "errors": {},
+    "overlap_query_ids": 0,
+    "overlap_unique_texts": 2,
+    "queries": {
+      "characters": {
+        "max": 249,
+        "mean": 89.06,
+        "min": 26,
+        "p50": 82,
+        "p95": 154
+      },
+      "duplicate_ids": 0,
+      "duplicate_texts": 4,
+      "empty_texts": 0,
+      "errors": {},
+      "invalid_ids": 0,
+      "records": 1109,
+      "unique_ids": 1109
+    },
+    "test": {
+      "errors": {},
+      "missing_document_ids": 0,
+      "missing_query_ids": 0,
+      "rows": 339,
+      "unique_documents": 283,
+      "unique_queries": 300
+    },
+    "test_ids_with_shared_text": 2,
+    "train": {
+      "errors": {},
+      "missing_document_ids": 0,
+      "missing_query_ids": 0,
+      "rows": 919,
+      "unique_documents": 565,
+      "unique_queries": 809
+    },
+    "train_ids_with_shared_text": 2,
+    "unjudged_documents": 4516,
+    "unjudged_queries": 0,
+    "valid": true
+  },
+  "status": "passed"
+}
