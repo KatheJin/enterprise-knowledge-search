@@ -34,6 +34,8 @@ Arrows indicate dependencies or data flow. The authorization service also gates 
 | Dataset | A release pins inputs and optional judgments. Import maps source records into the [canonical model](data-model.md). Evaluation resolves external IDs separately. | Release, corpus composition, train and test labels |
 | Storage engine | Repository, generation writer and retriever interfaces carry scoped identifiers, filters, version references and result scores. Transactions and backend capabilities are explicit. | PostgreSQL FTS, a later BM25 implementation or pgvector |
 
+The [static operator CLI](../static-ingestion.md) verifies pinned inputs, streams canonical events through the same transaction path for both formats and checks each live read. The current connectors offer upserts only. They have no database handles. The synchronous loop keeps committed events on failure and retries from the beginning. There is no search service or background queue yet.
+
 Neither REST, MCP, the web UI, search nor RAG parses a dataset filename or qrels row. A new connector must pass common identity, replay and deletion tests. A new retrieval backend must pass the same scope, version and denial tests or remain disabled. Keep the queue in PostgreSQL initially. Revisit independent services or infrastructure only after measuring a bottleneck.
 
 ## Language Agnostic Architecture

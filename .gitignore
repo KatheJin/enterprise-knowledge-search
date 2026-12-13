@@ -31,5 +31,6 @@ artifacts/
 dsid_*.txt
 pgdata/
 .eks-secrets/
+.eks-bindings/
 .coverage
 htmlcov/
