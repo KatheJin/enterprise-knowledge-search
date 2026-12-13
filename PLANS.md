@@ -1,12 +1,12 @@
 # Delivery plan
 
-Current scope is Phase 0. The dataset audit is executable. Platform components below are proposals pending architecture review. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
+Phase 0 architecture is approved. The dataset audit is executable. Platform implementation starts with Task 001A. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
 
 ## Phase 0 — Architecture & Feasibility
 
 - Reproduce the [audit](docs/reports/dataset-audit.md) from [pinned inputs](docs/dataset-manifest.json). Reject broken archives, invalid records and unresolved SciFact references. Verify coverage with four synthetic cases.
 - Explain data rights, split hygiene, identity, tenant boundaries, build recovery and resource limits. Keep public reports free of source text and private paths.
-- Exit when synthetic CI passes and reviewers accept the [decisions](docs/adr/README.md), particularly revocation and rollback behavior. Approval remains open.
+- Architecture approved on 2026-12-13 at [PR #1](https://github.com/KatheJin/enterprise-knowledge-search/pull/1) after [successful synthetic CI](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49106784327). The [decision register](docs/adr/README.md) records the reviewed revision.
 
 ## Phase 1 — Static Retrieval MVP
 

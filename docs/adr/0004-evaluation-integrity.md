@@ -1,6 +1,6 @@
 # ADR 0004 — Separate coverage, tuning and held-out evaluation
 
-**Status** Proposed
+**Status** Accepted on 2026-12-13 in the [Phase 0 architecture review](README.md).
 
 ## Context
 

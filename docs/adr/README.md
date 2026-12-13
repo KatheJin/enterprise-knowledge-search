@@ -1,6 +1,8 @@
 # Architecture decision records
 
-These proposals await architecture review. Record the decision date and review reference when accepted. Preserve prior decisions by linking a superseding record if the design changes.
+On 2026-12-13 the project owner approved ADRs 0001–0004, the canonical document model, index lifecycle, live authorization contract and evaluation rules at [reviewed commit d598f19](https://github.com/KatheJin/enterprise-knowledge-search/commit/d598f192a1d35fb597352c2ac7b04e31ad2f7990) in [PR #1](https://github.com/KatheJin/enterprise-knowledge-search/pull/1). Task 001A may proceed after merge. This approval covers the design. Implementation requires separate verification.
+
+Preserve prior decisions by linking a superseding record if the design changes.
 
 | Record | Review question |
 | --- | --- |

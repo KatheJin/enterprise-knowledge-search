@@ -1,6 +1,6 @@
 # ADR 0003 — Live authorization for every disclosure
 
-**Status** Proposed
+**Status** Accepted on 2026-12-13 in the [Phase 0 architecture review](README.md).
 
 ## Context
 

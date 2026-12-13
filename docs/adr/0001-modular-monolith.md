@@ -1,6 +1,6 @@
 # ADR 0001 — Modular monolith and background worker
 
-**Status** Proposed
+**Status** Accepted on 2026-12-13 in the [Phase 0 architecture review](README.md).
 
 ## Context
 

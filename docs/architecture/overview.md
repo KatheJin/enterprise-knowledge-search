@@ -1,6 +1,6 @@
 # Architecture overview
 
-**Proposed design for review.** Today only the offline audit runs. The first product milestone is a ranked list of readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
+**[Accepted architecture](../adr/README.md).** Today only the offline audit runs. The first product milestone is a ranked list of readable documents. Answer generation depends on retrieval quality, stable evidence and authorization.
 
 ## Deployment and module boundaries
 
