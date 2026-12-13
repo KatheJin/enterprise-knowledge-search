@@ -2,6 +2,23 @@
 
 A **dataset release** identifies input artifacts. A **document version** identifies a content and metadata revision. An **index generation** binds a corpus snapshot to an indexing recipe and build attempt. Re-embedding the same snapshot produces another generation. A release can also change judgments without changing any searchable version.
 
+## Task 001D implementation
+
+[The trusted operator](../../eks/indexing.py) builds one corpus at a time. The [physical schema](../../migrations/sql/0004_store.sql) stores five private tables. Each stage has its own transaction.
+
+1. `capture` opens a REPEATABLE READ transaction. Resolve active membership, current versions, live documents, both hashes and exact-revision release provenance from one consistent view. Prefer an observation through the requested corpus, then order by manifest digest and release ID. A shared document may have received a revision through another link. Reject an empty corpus or missing provenance. Insert the snapshot, entries and a building generation bound to the observed slot epoch.
+2. `build` locks that generation and derives one weighted `tsvector` per entry. A partial GIN index covers the new UUID. Validate the index, row count, canonical hashes, recomputed vectors, release fingerprints and logical digest before committing ready state. A failed transaction discards its projection writes and separately marks the generation failed. A process crash may leave a non-serving building record for operator review.
+3. `switch(generation, expected_epoch)` revalidates artifacts. A conditional slot update requires the current epoch and build predecessor to match. Advance the epoch and retain the previous ID in the same commit. Concurrent publishers with the same predecessor cannot both win. Only the slot confers active status. Building, failed and unpublished ready rows have no runtime read path.
+4. For an explicit rollback call `switch(previous, current_epoch, rollback=True)` on the same scoped operator. This only permits the retained predecessor, revalidates it and advances the epoch again. A rollback may reduce coverage. Every result still requires live authorization and an exact current document revision. No policy, lifecycle or membership data changes.
+
+### Logical corpus identity
+
+The snapshot row stores internal tenant and corpus IDs, plus a unique snapshot ID. Its digest describes logical inputs across installations. Compute the tie key as SHA-256 of the UTF-8 PostgreSQL JSONB text of the array containing source name and exact external ID. Concatenate its 32 bytes, content hash, metadata fingerprint and release manifest digest in that order. Sort the resulting 128-byte rows lexicographically and hash their concatenation prefixed with ASCII `lex-input-v1` and one zero byte. The benchmark tool independently reconstructs these values from the pinned archives before publication and measurement. Local UUIDs, ingestion clocks and physical revision counters stay outside the logical digest.
+
+Benchmark source names are stable and distinct. New sources with ambiguous names need a durable logical namespace before comparing snapshots across installations. Tenant, corpus, generation and recipe remain distinct inputs to the experiment even when logical digests match.
+
+The following state machine describes the longer-term design. Durable jobs, incremental checkpoints, publication history beyond the slot, cleanup, leases, explicit coverage thresholds and administrative rollback workflows remain planned.
+
 ## Language-dependent artifacts
 
 Pin the language policy and versions of the analyzer, tokenizer and document encoder in the build recipe. A change that affects stored terms, chunk boundaries or vectors requires a compatible new generation. Verify the query encoder against the document encoder and vector space before serving. Matching vector dimensions alone cannot establish compatibility.

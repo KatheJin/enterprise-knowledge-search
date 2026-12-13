@@ -1,6 +1,6 @@
 # Delivery plan
 
-Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/reports/windows-qualification.md) in [PR #2](https://github.com/KatheJin/enterprise-knowledge-search/pull/2). Task 001B passed architecture and security review for trusted local development. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
+Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/reports/windows-qualification.md) in [PR #2](https://github.com/KatheJin/enterprise-knowledge-search/pull/2). Task 001B passed architecture and security review for trusted local development. Task 001C was accepted in [PR #4](https://github.com/KatheJin/enterprise-knowledge-search/pull/4). Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
 
 ## Phase 0 — Architecture & Feasibility
 
@@ -13,9 +13,19 @@ Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/
 1. **Task 001A — engineering foundation.** [Setup and acceptance](docs/development.md) cover locked packages, loopback health, structured request logs, role isolation, guarded migrations and CI. [Windows verification](docs/reports/windows-qualification.md) includes recovery after interrupted first startup. Keep clean runner tests independent of workstation data. A worker process waits for an actual background job.
 2. **Task 001B — canonical persistence.** The [physical model](docs/architecture/data-model.md) and internal services implement tenant-scoped identity, corpus membership, immutable versions, idempotent observations and live authorization. See [ADR 0005](docs/adr/0005-canonical-persistence.md), forced RLS, the local management boundary and [qualification results](docs/reports/canonical-persistence.md).
 3. **Task 001C — static ingestion, accepted.** [Two bounded adapters](docs/static-ingestion.md) submit canonical events to the same writer. Inspect [Windows evidence](docs/reports/static-ingestion.md) for file integrity, interrupted import recovery, replay counts, authorized reads and measured costs. Evaluation questions and labels remain outside the corpus.
-4. **Task 001D — proposed retrieval baseline.** Define a frozen authorized corpus snapshot and deterministic ranking checks. Build a PostgreSQL FTS generation and surface paginated document hits via FastAPI and a minimal React/TypeScript UI. Support explicit corpus switching and authorized reads.
+4. **Task 001D — PostgreSQL FTS, accepted in [PR #5](https://github.com/KatheJin/enterprise-knowledge-search/pull/5).** The [local search service](docs/architecture/lexical-retrieval.md) provides generation-scoped document retrieval with live permissions and signed pagination. Review the [quality baseline](docs/reports/scifact-fts.md) and [observed plans and costs](docs/reports/lexical-performance.md). The [GIN investigation](docs/reports/gin-plans.md) records the security and cost constraints. Search REST endpoints and a web UI remain future work.
 
 Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. A fresh database must migrate and load synthetic fixtures in CI.
+
+## Phase 1.5 — Document Processing & Local Knowledge Base
+
+Plan PDF, DOCX, Markdown, HTML and bounded folder imports, followed by CSV and XLSX. Track original files, revisions, access policies, parser provenance, PDF page numbers, source positions and verifiable citations. Require live access for each original-file read. Defer scanned-page OCR, complex table reconstruction and image semantics.
+
+Benchmark Mode and Knowledge Base Mode will share authorization, canonical storage, snapshots, indexing, retrieval, RAG and MCP services. Separate corpora and access policies select data. The current CLI handles two fixed sources with a 64 MiB limit per input. Introduce sharded manifests and streamed, bounded reads for larger releases. A logical source instance may span multiple physical files.
+
+### Benchmark Regression Evaluation
+
+Freeze benchmark inputs and digests, active generation, ranking configuration, access scope, query split, judgments, workload and measurement conditions. Test additions in independent corpora. Require unchanged baseline membership, recipe and exact ranked results on a fixed build. Compare latency and resource costs under controlled load. Report any drift separately. Preserve the full 511,962-document EnterpriseRAG-Bench retrieval, performance and RAG evaluation goal subject to rights, resource and coverage gates.
 
 ## Phase 2 — Retrieval Quality
 

@@ -71,9 +71,9 @@ Source language metadata may be absent or explicitly unknown. Keep missing value
 
 Neither language nor script participates in document identity, corpus selection, permissions or the public API contract. Test round trips for English, Chinese, Japanese, mixed scripts and combining characters, including a case with no language label.
 
-## Static mappings and future projections
+## Static mappings and projections
 
-Sync runs, ordered corpus snapshots, chunks and serving generations remain planned. A snapshot will pin unique document/version pairs, a digest and an input watermark. A generation will bind the snapshot and retrieval recipe. A chunk will reference a version, chunker revision, ordinal and half-open code-point span. Live authorization continues across generation switches.
+[Task 001D](index-lifecycle.md) adds the private `lex` schema in `0004_lexical`. Each `snapshot` fixes a corpus, capture time, count and logical digest. An `entry` binds a document revision, content and metadata hashes, release and logical tie key. Each `generation` fixes a snapshot, recipe, build state and expected slot epoch. A `posting` binds the same generation, snapshot and revision to its document vector. A `slot` holds active and previous generation IDs and a monotonic epoch. Composite keys include tenant and corpus. See the [physical constraints](../../migrations/sql/0004_store.sql). Sync runs, watermarks and chunks remain planned. A chunk will reference a version, chunker revision, ordinal and half-open code-point span. Live authorization continues across generation switches.
 
 ### Implemented static mappings
 

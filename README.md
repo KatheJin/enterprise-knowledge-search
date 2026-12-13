@@ -1,6 +1,6 @@
 # Enterprise Knowledge Search Platform
 
-**Under Active Development · Phase 1 — Static data ingestion**
+**Under Active Development · Phase 1 — PostgreSQL lexical retrieval**
 
 This project aims to let people search across enterprise sources while respecting current access permissions. The first milestone is reproducible document retrieval. Generated answers and Model Context Protocol (MCP) tools will use the same retrieval and authorization services later.
 
@@ -11,6 +11,15 @@ The Python application exposes two loopback health endpoints. `GET /health/live`
 Task 001B adds an internal [canonical store](docs/architecture/data-model.md) for exact source identities, immutable Unicode versions, corpus links and import observations. PostgreSQL enforces tenant keys and live access policies. The application services accept trusted internal identities. Synthetic integration tests provision only the test database. The [security decision](docs/adr/0005-canonical-persistence.md) is accepted for trusted local development.
 
 Task 001C adds a [local static ingestion CLI](docs/static-ingestion.md) for the pinned Confluence sample and BEIR SciFact corpus. It verifies the source files, preserves their Unicode and provenance, commits one document at a time and verifies reads under live corpus grants. See the [Windows import report](docs/reports/static-ingestion.md) for measurements and recovery evidence.
+
+Task 001D adds a [local search CLI](docs/architecture/lexical-retrieval.md) with authorized, paginated document hits over immutable corpus snapshots. See [SciFact quality](docs/reports/scifact-fts.md) and [Windows index and query measurements](docs/reports/lexical-performance.md). Search output is private. The HTTP surface still exposes health checks only.
+
+On a qualified workstation with the active generations, run either command from the project root and enter search terms at the prompt.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.search scifact --top-k 10
+.\.venv\Scripts\python.exe -m tools.search confluence --top-k 5
+```
 
 See the [developer setup and verification guide](docs/development.md) for the locked environment, Windows resource checks and upgrades. A clean checkout can run the offline subset with Python 3.12.
 
@@ -44,7 +53,7 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
-Further Phase 1 work covers corpus selection, PostgreSQL full-text search, a search API and a minimal web UI. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+Further Phase 1 work covers a search API and a minimal web UI. [Phase 1.5](PLANS.md#phase-15--document-processing--local-knowledge-base) extends the shared platform to ordinary documents. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 
