@@ -20,9 +20,9 @@ from tools.search import CORPORA
 
 
 @contextmanager
-def server(settings):
+def server(settings, workspace=None):
     # Pass a pre-bound socket to avoid sending credentials to a different listener.
-    web = WebProfile.workstation(settings)
+    web = WebProfile.workstation(settings, workspace)
     config = uvicorn.Config(
         create_app(settings, web=web), access_log=False, proxy_headers=False, log_level="error"
     )

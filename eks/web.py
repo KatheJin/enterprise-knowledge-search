@@ -1,5 +1,6 @@
 """Single-workstation login and versioned JSON API. No database operator in the client."""
 
+import asyncio
 import hashlib
 import hmac
 import re
@@ -17,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from eks.authorization import AccessDenied, AuthorizationService
+from eks.bridge import MAX_MESSAGE, Workspace
 from eks.library import Assignment, Library
 from eks.local_library import BINDINGS, profile
 from eks.search import InvalidPage, SearchService
@@ -35,15 +37,16 @@ def digest(secret: str) -> bytes:
 class WebProfile:
     proof: bytes = field(repr=False)
     assignments: tuple[Assignment, ...]
+    workspace: Workspace | None = None
 
     @classmethod
-    def workstation(cls, settings: Settings):
+    def workstation(cls, settings: Settings, workspace: Workspace | None = None):
         if LOGIN.is_symlink() or not LOGIN.is_file() or LOGIN.stat().st_size != 64:
             raise ValueError("Run the local pairing command first")
         key = LOGIN.read_text("ascii")
         if not re.fullmatch("[a-f0-9]{64}", key):
             raise ValueError("Invalid web credential")
-        return cls(digest(key), profile(settings))
+        return cls(digest(key), profile(settings), workspace)
 
 
 class Sessions:
@@ -97,7 +100,7 @@ class Query(Body):
     cursor: str | None = Field(default=None, max_length=1024)
 
 
-def check_request(request: Request, port: int):
+def check_request(request: Request, port: int, managed=False):
     host = f"127.0.0.1:{port}"
     headers = request.headers
     if (
@@ -118,9 +121,14 @@ def check_request(request: Request, port: int):
             return JSONResponse({"detail": "Invalid request"}, status_code=400)
     if request.method == "POST":
         size = headers.get("content-length", "")
+        operation = managed and request.url.path == "/api/v1/workspace"
+        limit = MAX_MESSAGE if operation else 32768
         if (
-            not re.fullmatch("[0-9]{1,6}", size)
-            or int(size) > 32768
+            not re.fullmatch("[0-9]{1,7}", size)
+            or headers.getlist("content-length") != [size]
+            or int(size) > limit
+            or "content-encoding" in headers
+            or (operation and headers.getlist("origin") != ["http://" + host])
             or "transfer-encoding" in headers
             or headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
         ):
@@ -141,13 +149,36 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
 
     @app.post("/api/v1/session")
     def login(body: Login):
-        return sessions.login(body.password)
+        data = sessions.login(body.password)
+        if web.workspace:
+            data["challenge"] = web.workspace.instance + digest(data["token"]).hex()
+        return data
 
     def library():
         auth = AuthorizationService(app.state.engine, settings)
-        return Library(auth, web.assignments)
+        return Library(auth, profile(settings) if web.workspace else web.assignments)
 
     routes = APIRouter(prefix="/api/v1", dependencies=[Depends(sessions.verify)])
+
+    if web.workspace:
+        pending = asyncio.Lock()
+
+        @routes.post("/workspace")
+        async def operate(request: Request):
+            proofs = request.headers.getlist("x-eks-proof")
+            if len(proofs) != 1 or not re.fullmatch("[0-9a-f]{64}", proofs[0]):
+                raise AccessDenied()
+            if pending.locked():
+                raise HTTPException(429, "Operator busy")
+            async with pending:
+                async with asyncio.timeout(15):
+                    body = await request.body()
+                if len(body) != int(request.headers["content-length"]) or len(body) > MAX_MESSAGE:
+                    raise AccessDenied()
+                session = sessions.verify(request)
+                return await asyncio.to_thread(
+                    web.workspace.submit, session, bytes.fromhex(proofs[0]), body
+                )
 
     @routes.delete("/session")
     def logout(request: Request):

@@ -37,7 +37,9 @@ def create_app(settings: Settings | None = None, *, web: WebProfile | None = Non
         request.state.request_id = request_id
         start = perf_counter()
         try:
-            rejected = check_request(request, config.api_port) if web else None
+            rejected = (
+                check_request(request, config.api_port, web.workspace is not None) if web else None
+            )
             response = rejected or await call_next(request)
         except Exception:
             # Never forward an exception message, raw path, headers or query to logs.

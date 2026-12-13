@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleAlert,
   Database,
+  Download,
   FileText,
   FlaskConical,
   Folder,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react"
 import {
   request,
+  download,
   Failure,
   message,
   type Corpus,
@@ -32,6 +34,7 @@ import {
   type Page,
   type Hit,
 } from "./api"
+import { Manage } from "./Manage"
 import "./style.css"
 
 const number = (n: number) => n.toLocaleString("en-US")
@@ -141,8 +144,24 @@ function Login({ enter }: { enter: (s: Session) => void }) {
   )
 }
 
-function Reader({ doc, close }: { doc: Detail; close: () => void }) {
+function Reader({
+  doc,
+  close,
+  corpus,
+  token,
+  failed,
+}: {
+  doc: Detail
+  close: () => void
+  corpus: string
+  token: string
+  failed: (error: unknown) => void
+}) {
   const modal = useRef<HTMLDialogElement>(null)
+  const [page, setPage] = useState(0)
+  const pages = doc.file?.format === "pdf" ? doc.file.positions : undefined
+  const span = pages?.[page]
+  const [saving, setSaving] = useState(false)
   useEffect(() => {
     modal.current?.showModal()
   }, [])
@@ -160,7 +179,65 @@ function Reader({ doc, close }: { doc: Detail; close: () => void }) {
       <h2 id="doc-heading">{title(doc)}</h2>
       <small>Source · {doc.source_locator || "Unavailable"}</small>
       <small>Language · {doc.language || "Unknown"}</small>
-      <article>{doc.body}</article>
+      {doc.file && (
+        <div className="file-bar">
+          <span>
+            {doc.file.format.toUpperCase()} · {doc.file.positions.length} source{" "}
+            {doc.file.positions.length === 1 ? "position" : "positions"}
+          </span>
+          <button
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true)
+              try {
+                await download(doc, corpus, token)
+              } catch (e) {
+                close()
+                failed(e)
+              } finally {
+                setSaving(false)
+              }
+            }}
+          >
+            <Download />
+            Download original
+          </button>
+        </div>
+      )}
+      {pages && span && (
+        <div className="pagination">
+          <button aria-label="Previous PDF page" disabled={!page} onClick={() => setPage(page - 1)}>
+            <ArrowLeft />
+          </button>
+          <label>
+            Page{" "}
+            <select
+              aria-label="PDF page"
+              value={page}
+              onChange={(e) => setPage(Number(e.target.value))}
+            >
+              {pages.map((p, i) => (
+                <option key={i} value={i}>
+                  {p.number}
+                </option>
+              ))}
+            </select>{" "}
+            of {pages.length}
+          </label>
+          <button
+            aria-label="Next PDF page"
+            disabled={page === pages.length - 1}
+            onClick={() => setPage(page + 1)}
+          >
+            <ArrowRight />
+          </button>
+        </div>
+      )}
+      <article key={page}>
+        {span
+          ? Array.from(doc.body).slice(span.start, span.end).join("") || "No text on this page."
+          : doc.body}
+      </article>
     </dialog>
   )
 }
@@ -194,7 +271,12 @@ function Workspace({ corpus, token, expire }: SearchProps) {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key === "/" && !details && e.target !== box.current) {
+      if (
+        e.key === "/" &&
+        !details &&
+        !document.querySelector("dialog[open]") &&
+        e.target !== box.current
+      ) {
         e.preventDefault()
         box.current?.focus()
       }
@@ -424,7 +506,15 @@ function Workspace({ corpus, token, expire }: SearchProps) {
           )}
         </section>
       )}
-      {details && <Reader doc={details} close={() => setDetails(undefined)} />}
+      {details && (
+        <Reader
+          doc={details}
+          token={token}
+          failed={failed}
+          corpus={corpus.id}
+          close={() => setDetails(undefined)}
+        />
+      )}
     </section>
   )
 }
@@ -435,7 +525,7 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   const token = session.token
-  async function load(selected?: Corpus) {
+  async function load(selected?: string) {
     setLoading(true)
     setError("")
     setCurrent(undefined)
@@ -443,9 +533,14 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
     try {
       const next = await request<Corpus[]>("corpora", token)
       setItems(next)
-      const active = selected ? next.find((c) => c.id === selected.id) : next[0]
+      const active = selected ? next.find((c) => c.id === selected) : next[0]
       if (active) setCurrent(active)
-      else setError("No readable corpus available. Check access and refresh.")
+      else
+        setError(
+          session.challenge
+            ? "No readable corpus. Use Manage files to create a knowledge base or check access."
+            : "No readable corpus available. Check access and refresh.",
+        )
     } catch (e) {
       if (e instanceof Failure && e.status === 401) expire()
       setError(message(e))
@@ -467,7 +562,7 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
         <nav aria-label="Corpora">
           <h2>Corpora</h2>
           {items.map((c) => (
-            <button key={c.id} aria-pressed={current?.id === c.id} onClick={() => load(c)}>
+            <button key={c.id} aria-pressed={current?.id === c.id} onClick={() => load(c.id)}>
               <span className="icon">
                 {c.kind === "knowledge_base" ? (
                   <Folder />
@@ -503,7 +598,16 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
             Library
             <ChevronRight /> <b>Search</b>
           </div>
-          <button title="Refresh library" disabled={loading} onClick={() => load(current)}>
+          {session.challenge && !loading && (
+            <Manage
+              session={session}
+              items={items}
+              current={current}
+              expire={expire}
+              refresh={load}
+            />
+          )}
+          <button title="Refresh library" disabled={loading} onClick={() => load(current?.id)}>
             <RefreshCw />
             Refresh
           </button>

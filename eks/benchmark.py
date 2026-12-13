@@ -86,8 +86,12 @@ class Benchmark:
     def credentials(self, existing: bool):
         if self.bindings.is_symlink():
             raise ProvisioningError()
-        if not existing and not self.bindings.exists():
-            self.bindings.mkdir(mode=0o700)
+        # A new, explicitly requested benchmark can follow private web pairing.
+        # Never fill holes in an existing or partially provisioned identity set.
+        if not existing and not any(
+            os.path.lexists(self.bindings / role) for role in (IMPORTER, *READERS.values())
+        ):
+            self.bindings.mkdir(mode=0o700, exist_ok=True)
             for role in (IMPORTER, *READERS.values()):
                 fd = os.open(self.bindings / role, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w", encoding="ascii") as f:

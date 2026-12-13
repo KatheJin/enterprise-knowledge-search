@@ -27,6 +27,16 @@ Except for login, send `Authorization: Bearer <session>`. Hold the token in memo
 
 The password represents one trusted workstation reader profile with access to the configured assignments. It cannot manage scopes. Each operation resolves only those assignments, then uses the ordinary authorization, search and document services. A revoked database grant remains decisive with a valid web token. New sessions cannot undo a revocation. This deployment assumes a trusted OS account and local network stack. Production authentication, multi-user policy administration, credential rotation and TLS remain out of scope.
 
+## Optional operator and current originals
+
+The [local workbench](knowledge-base.md) is an explicit alternative startup mode. Web sessions remain read-only. Login also returns an instance and session challenge. Only this mode installs `POST /api/v1/workspace`. Require the exact loopback Origin, a live bearer session, known JSON length, no content encoding and a single proof header. Allow one pending command, up to 6 MiB for this route alone. Each upload contains one basename and base64 payload. The picker bounds each selection to 32 files and 32 MiB. Each server request independently enforces 4 MiB decoded.
+
+The browser imports the independent operator key into Web Crypto as a nonextractable signing key. It sends an HMAC-SHA256 over the challenge, a dot and the exact UTF-8 JSON bytes, including a UUID nonce and millisecond issue time. The web process forwards the session hash, proof and bytes through a private pipe. The spawned companion recomputes the signature with its random instance challenge. It refuses replay, commands older than 60 seconds, clock skew above five seconds into the future, extra fields and unknown actions. The pipe transports bounded bytes in both directions. It never accepts pickled client objects or connects to an external host.
+
+The companion can verify a key, create a workspace, import a file or publish a private snapshot. It checks private receipts and live permissions. Only its local provisioning and index operations use the operator database path. The importer runs under the runtime login. The API opens only runtime connections. Resource checks can pause or stop work between transactions. A signed and admitted operation can finish after a browser disconnect. No operator key or migration password is submitted over HTTP.
+
+File details include the format and extracted source positions. Use `GET /api/v1/documents/{id}/original?corpus={id}&version={id}` with the same bearer header. Only the authorized current version can return an octet-stream attachment. A missing, stale, corrupt or unauthorized payload produces the same generic denial. There is no filesystem URL.
+
 ## Task 001G verification
 
 With the API port free, run `python -m tools.web_check`. This command binds a private loopback socket before sending credentials, tests each real benchmark and releases its own server. Windows verified anonymous denial, login, coverage, two distinct pages, current detail, cursor rejection, CLI parity and logout. `python -m pytest -q` passed 157 tests and 7 subtests. The [synthetic API cases](../tests/application/test_web.py) include independent revocation, foreign scopes, origin checks, limits, expiry and redaction.

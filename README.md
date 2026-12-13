@@ -1,14 +1,16 @@
 # Enterprise Knowledge Search Platform
 
-**Phase 1 · Static Retrieval MVP · Windows qualified**
+**Phase 1.5 · Document processing and local knowledge bases**
 
 Search authorized documents in a local React workspace, through the REST API or from the command line. PostgreSQL checks live access and document versions for each page. The [Windows qualification](docs/reports/static-mvp.md) covers 5,372 documents and reproduces 807 frozen SciFact rankings.
 
-![Local search workspace showing the SciFact index and corpus selector](docs/screenshots/library.png)
+Create a private knowledge base, import local files, publish a search index and open matching pages. The [Phase 1.5 qualification](docs/reports/local-knowledge.md) covers seven formats, original bytes, authorization and benchmark integrity.
+
+![Search results from the generated Orchard Atlas files](docs/screenshots/orchard.png)
 
 [Sign-in screen](docs/screenshots/signin.png) · [Mobile view](docs/screenshots/mobile.png) · [Web client guide](docs/web-client.md) · [API contract](docs/local-api.md)
 
-For personal documents, follow the [private workspace guide](docs/knowledge-base.md). Check [format limits](docs/architecture/file-processing.md) before selecting files.
+For personal documents, follow the [private workspace guide](docs/knowledge-base.md). Check [format limits](docs/architecture/file-processing.md) before selecting files. See [import results](docs/screenshots/import.png) and a [PDF page](docs/screenshots/page.png).
 
 ## Start the local workspace
 
@@ -16,29 +18,35 @@ On the qualified Windows checkout, use the existing virtual environment, local c
 
 ```powershell
 $python = '.\.venv\Scripts\python.exe'
-& $python -m tools.corpora list
-& $python -m eks --library
+& $python -m tools.workbench serve
 ```
 
-Open `http://127.0.0.1:8001/` after your own server starts. If you changed the API port, use that port instead. Enter the private web key from `.eks-bindings/web_login`. Keep the key out of the command line and logs. Select a corpus, try a suggested keyword, and open a result. Stop the server with Ctrl+C.
+Open `http://127.0.0.1:8001/` after your own server starts. Use the configured port if different. Enter the private web key from `.eks-bindings/web_login`. Choose **Manage files** and unlock with the separate key in `.eks-bindings/web_operator`. Create or select a knowledge base, import files and review errors before **Build and publish**. Try a keyword and open a result. Keep keys out of command lines and logs. Stop the server with Ctrl+C. For reader-only startup use `python -m eks --library`.
 
-On a fresh installation follow [Python and PostgreSQL setup](docs/development.md), [static ingestion](docs/static-ingestion.md) and [first index publication](docs/architecture/lexical-retrieval.md#first-build-or-intentional-rebuild) in order. Real inputs and credentials are external to Git. Skip those provisioning steps for an existing installation. Before first web use install the npm lock with Node 22 or later, build and create a dedicated local web key. Rebuild after frontend updates.
+For a fresh personal library, complete [Python and PostgreSQL setup](docs/development.md) through the latest migration. No dataset is required. Install the npm lock with Node 22 or later, build and pair each key once. Rebuild after frontend updates. To qualify the optional benchmarks separately, see [static ingestion](docs/static-ingestion.md) and [first index publication](docs/architecture/lexical-retrieval.md#first-build-or-intentional-rebuild). Never repeat provisioning on an already qualified corpus.
 
 ```powershell
 npm.cmd --prefix web ci --ignore-scripts --no-audit --no-fund
 npm.cmd --prefix web run build
 & $python -m tools.pair
+& $python -m tools.workbench pair
 ```
 
-## Phase 1 architecture
+## Architecture
 
 ```mermaid
 flowchart LR
   Files[Verified static inputs] --> Adapters[Two connectors] --> Write[Canonical write service]
+  Local[Selected local files] --> Intake[Bounded file adapter and isolated parsers]
+  Intake --> Write
   Write --> Store[(PostgreSQL 16 with forced RLS)]
+  Store --- Originals[Original bytes bound to versions and observations]
   Store --> Build[Snapshot and index operator]
   Build --> Index[(Active FTS generation)]
   React[React and TypeScript] --> API[FastAPI loopback and web login]
+  API -->|Signed command over a private pipe| Operator[Optional local companion]
+  Operator -->|Import-only binding| Intake
+  Operator -->|Private workspace| Build
   API --> Library[Authorized corpus selection]
   Library --> Services[Search and document services]
   CLI[Local CLI] --> Services
@@ -52,7 +60,7 @@ flowchart LR
 ## Limits of this release
 
 - One trusted local reader profile uses short-lived sessions. Production authentication, remote hosting and multi-user administration remain open.
-- The two fixed benchmark adapters accept up to 64 MiB per input. A new [private corpus](docs/corpora.md) starts empty. General file import is planned.
+- The two fixed benchmark adapters accept up to 64 MiB per input. Personal files have a 4 MiB limit each and 32 MiB per selection. PDF requires extractable text. No OCR, formula execution, folder watching or automatic deletion.
 - English document-level FTS uses `ts_rank`. The [GIN investigation](docs/reports/gin-plans.md) found a scan under the current security predicate. No large-scale latency claim follows from this sample.
 - Index operations are explicit. Retained generations consume storage. A stale generation can temporarily omit changed documents. Rollback cannot restore access.
 - No chat, generated answers or model service runs here.
@@ -106,7 +114,7 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
-[Phase 1.5](PLANS.md#phase-15--document-processing--local-knowledge-base) extends the shared platform to ordinary documents. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate [acceptance gates](PLANS.md). Future evaluation retains the full 511,962-document EnterpriseRAG-Bench goal.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 
