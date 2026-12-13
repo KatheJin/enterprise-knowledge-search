@@ -1,0 +1,541 @@
+import { createRoot } from "react-dom/client"
+import { useState, useEffect, useRef, type FormEvent } from "react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  CheckCircle2,
+  ChevronRight,
+  CircleAlert,
+  Database,
+  FileText,
+  FlaskConical,
+  Folder,
+  KeyRound,
+  Layers,
+  LibraryBig,
+  LockKeyhole,
+  LogOut,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react"
+import {
+  request,
+  Failure,
+  message,
+  type Corpus,
+  type Detail,
+  type Session,
+  type Page,
+  type Hit,
+} from "./api"
+import "./style.css"
+
+const number = (n: number) => n.toLocaleString("en-US")
+const title = (h: Pick<Hit, "title">) => h.title?.trim() || "Untitled document"
+
+function Brand() {
+  return (
+    <div className="brand">
+      <span>
+        <Layers size={23} />
+      </span>
+      Knowledge Search
+    </div>
+  )
+}
+
+function Art() {
+  return (
+    <svg className="art" aria-hidden="true" viewBox="0 0 260 160" fill="none">
+      <defs>
+        <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="1" fill="#b3bdff" />
+        </pattern>
+        <linearGradient id="ink" x2="1" y2="1">
+          <stop stopColor="#909dff" />
+          <stop offset="1" stopColor="#444adb" />
+        </linearGradient>
+      </defs>
+      <rect x="4" y="20" width="250" height="130" fill="url(#dots)" opacity=".65" />
+      <path d="M15 95 110 43 236 106M24 64l93 49 108-59" stroke="#929fee" strokeDasharray="4 4" />
+      {[32, 16, 0].map((dy, i) => (
+        <g key={dy} transform={"translate(0 " + dy + ")"} stroke="#5963e0" strokeWidth="1.6">
+          <path
+            d="M54 61 132 22 208 61 208 68 132 107 54 68Z"
+            fill="#c8ceff"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M54 61 132 22 208 61 132 100Z"
+            fill={i === 2 ? "url(#ink)" : "#f2f4ff"}
+            strokeLinejoin="round"
+          />
+          <path d="m132 100v7" />
+        </g>
+      ))}
+      <g stroke="white" strokeWidth="3.2" strokeLinecap="round">
+        <path d="m102 54 42 21m-31-27 43 21m-32-27 26 13" />
+      </g>
+      <circle cx="193" cy="89" r="25" fill="#f7fbff" stroke="#363c9d" strokeWidth="5" />
+      <path d="m211 108 19 19" stroke="#363c9d" strokeWidth="8" strokeLinecap="round" />
+      <path d="M181 89a12 12 0 0 1 12-12" stroke="#74cfc6" strokeWidth="4" strokeLinecap="round" />
+      <path d="M47 17v20M37 27h20m152-17v14m-7-7h14" stroke="#5864d4" strokeWidth="2.5" />
+      <circle cx="28" cy="122" r="5" fill="#21ad99" />
+    </svg>
+  )
+}
+
+function Login({ enter }: { enter: (s: Session) => void }) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState("")
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const input = event.currentTarget.elements.namedItem("key") as HTMLInputElement
+    const password = input.value.trim()
+    input.value = ""
+    setPending(true)
+    try {
+      enter(await request<Session>("session", undefined, { password }))
+    } catch (e) {
+      setError(message(e))
+      setPending(false)
+    }
+  }
+  return (
+    <main className="welcome">
+      <section>
+        <Brand />
+        <Art />
+        <h1>Open your library</h1>
+        <p>Sign in to search documents on this computer.</p>
+        <form onSubmit={signIn}>
+          <label htmlFor="key">Local access key</label>
+          <div className="key">
+            <KeyRound />
+            <input
+              type="password"
+              id="key"
+              name="key"
+              placeholder="Enter your access key"
+              autoComplete="off"
+              required
+              maxLength={128}
+            />
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <button className="primary" disabled={pending}>
+            {pending ? "Signing in…" : "Sign in"}
+            <ArrowRight />
+          </button>
+        </form>
+        <small>
+          <LockKeyhole />
+          Local access only
+        </small>
+      </section>
+    </main>
+  )
+}
+
+function Reader({ doc, close }: { doc: Detail; close: () => void }) {
+  const modal = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    modal.current?.showModal()
+  }, [])
+  return (
+    <dialog ref={modal} onCancel={close} aria-labelledby="doc-heading">
+      <div className="row">
+        <span className="label">
+          <FileText />
+          Document
+        </span>
+        <button aria-label="Close document" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <h2 id="doc-heading">{title(doc)}</h2>
+      <small>Source · {doc.source_locator || "Unavailable"}</small>
+      <small>Language · {doc.language || "Unknown"}</small>
+      <article>{doc.body}</article>
+    </dialog>
+  )
+}
+
+type SearchProps = { corpus: Corpus; token: string; expire: () => void }
+
+function Workspace({ corpus, token, expire }: SearchProps) {
+  const box = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState("")
+  const [limit, setLimit] = useState(10)
+  const [language, setLanguage] = useState("")
+  const [page, setPage] = useState<Page>()
+  const [history, setHistory] = useState<(string | null)[]>([null])
+  const [details, setDetails] = useState<Detail>()
+  const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
+  const examples =
+    corpus.name === "BEIR SciFact"
+      ? ["Protein", "Cancer", "Metabolism"]
+      : ["Project", "Documentation", "Database"]
+  const reset = () => {
+    setPage(undefined)
+    setError("")
+    setHistory([null])
+  }
+  function failed(e: unknown) {
+    if (e instanceof Failure && e.status === 401) expire()
+    reset()
+    setError(message(e))
+  }
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === "/" && !details && e.target !== box.current) {
+        e.preventDefault()
+        box.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  }, [details])
+  async function run(text = query, cursors: (string | null)[] = [null]) {
+    if (!text.trim() || busy) return
+    setQuery(text)
+    setBusy(true)
+    setError("")
+    setPage(undefined)
+    const start = performance.now()
+    try {
+      const results = await request<Page>("search", token, {
+        corpus: corpus.id,
+        query: text,
+        top_k: limit,
+        language: language || null,
+        cursor: cursors.at(-1),
+      })
+      setPage(results)
+      setHistory(cursors)
+      setElapsed(Math.round(performance.now() - start))
+      window.scrollTo(0, 0)
+    } catch (e) {
+      failed(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function open(hit: Hit) {
+    setBusy(true)
+    try {
+      const doc = await request<Detail>(
+        "documents/" + hit.document_id + "?corpus=" + corpus.id,
+        token,
+      )
+      if (doc.version_id !== hit.version_id) throw new Failure(422)
+      setDetails(doc)
+    } catch (e) {
+      failed(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const offset = (history.length - 1) * limit
+  return (
+    <section className={"workspace" + (page ? " compact" : "")} aria-busy={busy}>
+      <div className="heading">
+        <div>
+          <span className="label">
+            <Database />
+            {corpus.kind === "benchmark" ? "Benchmark corpus" : "Knowledge base"}
+          </span>
+          <h1>{corpus.name}</h1>
+          <p>
+            {number(corpus.documents)} documents <span>·</span> PostgreSQL full-text search
+          </p>
+        </div>
+        {!page && <Art />}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void run()
+        }}
+      >
+        <div className="query">
+          <Search />
+          <input
+            ref={box}
+            type="search"
+            placeholder="Search this corpus…"
+            aria-label="Search this corpus"
+            value={query}
+            maxLength={2048}
+            disabled={busy || !corpus.searchable}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              reset()
+            }}
+          />
+          <kbd>/</kbd>
+          <button className="primary" disabled={busy || !corpus.searchable || !query.trim()}>
+            Search
+            <ArrowRight />
+          </button>
+        </div>
+        <div className="options">
+          <SlidersHorizontal />
+          <label>
+            Language
+            <select
+              value={language}
+              onChange={(e) => {
+                setLanguage(e.target.value)
+                reset()
+              }}
+              disabled={busy}
+            >
+              <option value="">All languages</option>
+              <option value="en">English (en)</option>
+            </select>
+          </label>
+          <label>
+            Per page
+            <select
+              value={limit}
+              onChange={(e) => {
+                setLimit(+e.target.value)
+                reset()
+              }}
+              disabled={busy}
+            >
+              {[5, 10, 20, 50].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </form>
+      {error && (
+        <p role="alert">
+          <CircleAlert />
+          {error}
+        </p>
+      )}
+      {busy && <p role="status">Loading…</p>}
+      {!page && !busy && (
+        <>
+          {corpus.kind === "benchmark" && corpus.searchable && (
+            <div className="examples">
+              <span>Try a search</span>
+              {examples.map((q) => (
+                <button key={q} onClick={() => run(q)}>
+                  {q}
+                  <ArrowUpRight />
+                </button>
+              ))}
+            </div>
+          )}
+          <section className="coverage">
+            <div className="row">
+              <h2>
+                <Layers />
+                Search index
+              </h2>
+              <span className={corpus.state === "ready" ? "ready" : "label"}>
+                {corpus.state === "ready" ? <CheckCircle2 /> : <CircleAlert />}
+                {corpus.state}
+              </span>
+            </div>
+            <div className="stats">
+              <div>
+                Indexed documents
+                <b>
+                  {number(corpus.covered)} <small>of {number(corpus.documents)}</small>
+                </b>
+              </div>
+              <div>
+                Coverage
+                <b>
+                  {corpus.documents
+                    ? ((100 * corpus.covered) / corpus.documents).toLocaleString("en-US", {
+                        maximumFractionDigits: 2,
+                      }) + "%"
+                    : "—"}
+                </b>
+              </div>
+              <div>
+                Index epoch<b>{corpus.epoch}</b>
+              </div>
+            </div>
+            {!corpus.searchable && <p>No current indexed documents are available.</p>}
+          </section>
+        </>
+      )}
+      {page && (
+        <section className="results" aria-live="polite">
+          <div className="row">
+            <h2>Search results</h2>
+            <small>
+              Page {history.length} · {elapsed} ms
+            </small>
+          </div>
+          {!page.hits.length && (
+            <div className="empty">
+              <Search />
+              <h2>No matches</h2>
+              <p>Try different terms or include all languages.</p>
+            </div>
+          )}
+          {page.hits.map((h, i) => (
+            <button className="hit" key={h.document_id} disabled={busy} onClick={() => open(h)}>
+              <span className="rank">{String(offset + i + 1).padStart(2, "0")}</span>
+              <span className="hitText">
+                <strong>{title(h)}</strong>
+                <span>{h.excerpt}</span>
+                <small>
+                  <FileText />
+                  {h.source_locator || "Source unavailable"}
+                </small>
+              </span>
+              <span className="score">Score {h.score.toPrecision(4)}</span>
+            </button>
+          ))}
+          {!!page.hits.length && (
+            <div className="row pages">
+              <button
+                disabled={history.length === 1 || busy}
+                onClick={() => run(query, history.slice(0, -1))}
+              >
+                <ArrowLeft />
+                Previous
+              </button>
+              Page {history.length}
+              <button
+                disabled={!page.cursor || busy}
+                onClick={() => run(query, [...history, page.cursor])}
+              >
+                Next
+                <ArrowRight />
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+      {details && <Reader doc={details} close={() => setDetails(undefined)} />}
+    </section>
+  )
+}
+
+function Library({ session, expire }: { session: Session; expire: () => void }) {
+  const [items, setItems] = useState<Corpus[]>([])
+  const [current, setCurrent] = useState<Corpus>()
+  const [error, setError] = useState("")
+  const [loading, setLoading] = useState(false)
+  const token = session.token
+  async function load(selected?: Corpus) {
+    setLoading(true)
+    setError("")
+    setCurrent(undefined)
+    setItems([])
+    try {
+      const next = await request<Corpus[]>("corpora", token)
+      setItems(next)
+      const active = selected ? next.find((c) => c.id === selected.id) : next[0]
+      if (active) setCurrent(active)
+      else setError("No readable corpus available. Check access and refresh.")
+    } catch (e) {
+      if (e instanceof Failure && e.status === 401) expire()
+      setError(message(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+  useEffect(() => {
+    void load()
+  }, [])
+  async function signOut() {
+    expire()
+    await request("session", token, undefined, "DELETE").catch(() => {})
+  }
+  return (
+    <div className="shell">
+      <aside>
+        <Brand />
+        <nav aria-label="Corpora">
+          <h2>Corpora</h2>
+          {items.map((c) => (
+            <button key={c.id} aria-pressed={current?.id === c.id} onClick={() => load(c)}>
+              <span className="icon">
+                {c.kind === "knowledge_base" ? (
+                  <Folder />
+                ) : c.name === "BEIR SciFact" ? (
+                  <FlaskConical />
+                ) : (
+                  <BookOpen />
+                )}
+              </span>
+              <span>
+                {c.name}
+                <small>{number(c.documents)} documents</small>
+              </span>
+            </button>
+          ))}
+        </nav>
+        <footer>
+          <span className="icon">
+            <LockKeyhole />
+          </span>
+          <span>
+            Local reader<small>Private session</small>
+          </span>
+          <button aria-label="Sign out" title="Sign out" onClick={signOut}>
+            <LogOut />
+          </button>
+        </footer>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <LibraryBig />
+            Library
+            <ChevronRight /> <b>Search</b>
+          </div>
+          <button title="Refresh library" disabled={loading} onClick={() => load(current)}>
+            <RefreshCw />
+            Refresh
+          </button>
+        </header>
+        {current && <Workspace key={current.id} corpus={current} token={token} expire={expire} />}
+        {loading && (
+          <p className="notice" role="status">
+            Loading library…
+          </p>
+        )}
+        {error && (
+          <p className="notice" role="alert">
+            {error}
+          </p>
+        )}
+      </main>
+    </div>
+  )
+}
+
+function App() {
+  const [session, setSession] = useState<Session>()
+  useEffect(() => {
+    if (!session) return
+    const timer = window.setTimeout(() => setSession(undefined), session.expires_in * 1000)
+    return () => window.clearTimeout(timer)
+  }, [session])
+  return session ? (
+    <Library session={session} expire={() => setSession(undefined)} />
+  ) : (
+    <Login enter={setSession} />
+  )
+}
+
+createRoot(document.getElementById("root")!).render(<App />)

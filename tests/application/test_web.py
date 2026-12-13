@@ -138,3 +138,22 @@ def test_session_rate_limit(client):
     for _ in range(10):
         assert client.post("/api/v1/session", json={"password": "wrong"}).status_code == 401
     assert client.post("/api/v1/session", json={"password": "wrong"}).status_code == 429
+
+
+def test_client_assets_do_not_include_private_paths(client):
+    from eks.settings import ROOT
+
+    for path in (
+        "/assets/.env",
+        "/assets/%2e%2e/.eks-bindings/web_login",
+        "/.eks-bindings/web_login",
+    ):
+        assert client.get(path).status_code == 404
+    response = client.get("/")
+    assert response.status_code == (200 if (ROOT / "web/dist/main.js").is_file() else 404)
+    if response.status_code == 200:
+        assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+        assert "/assets/main.js" in response.text and client.password not in response.text
+        for ext in ("js", "css"):
+            asset = client.get("/assets/main." + ext)
+            assert asset.status_code == 200 and client.password not in asset.text

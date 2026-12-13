@@ -23,6 +23,8 @@ Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus
 
 **Task 001G.** The [authenticated local API](docs/local-api.md) reuses the reader assignments and live services. The default entry point remains health-only.
 
+**Task 001H.** The [local React client](docs/web-client.md) serves authorized search and current document reads from one loopback origin.
+
 ## Phase 1.5 — Document Processing & Local Knowledge Base
 
 Plan PDF, DOCX, Markdown, HTML and bounded folder imports, followed by CSV and XLSX. Track original files, revisions, access policies, parser provenance, PDF page numbers, source positions and verifiable citations. Require live access for each original-file read. Defer scanned-page OCR, complex table reconstruction and image semantics.
