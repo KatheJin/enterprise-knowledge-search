@@ -26,6 +26,8 @@
 - Use [the lexical service](docs/architecture/lexical-retrieval.md) for search. Keep projections private, enforce live scope, test stale generation and cursor denial, and verify competing publications against actual PostgreSQL. Never rebuild or reimport a qualified corpus for an unrelated change.
 - Require tenant context, current authorization and live visibility for each disclosure. Fail closed. An index switch cannot restore a grant or deleted document. Exercise negative and replay cases with changes to these boundaries.
 
+- Use only generated samples for knowledge base qualification. Never scan a personal directory. Keep [file intake](docs/knowledge-base.md) bounded, respect the original attachment and version checks, and never grant readers write or operator access.
+
 ## Verification from the repository root
 
 Use Python 3.12 and the standard library for the audit.

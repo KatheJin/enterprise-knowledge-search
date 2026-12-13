@@ -29,11 +29,13 @@ The Phase 1 exit criteria include end-to-end tests for both formats, repeatable 
 
 ## Phase 1.5 — Document Processing & Local Knowledge Base
 
-Plan PDF, DOCX, Markdown, HTML and bounded folder imports, followed by CSV and XLSX. Track original files, revisions, access policies, parser provenance, PDF page numbers, source positions and verifiable citations. Require live access for each original-file read. Defer scanned-page OCR, complex table reconstruction and image semantics.
+Track original files, revisions, access policies, parser provenance, PDF page numbers and source positions. Require live access for each original-file read. Defer scanned-page OCR, complex table reconstruction and image semantics.
 
 Benchmark Mode and Knowledge Base Mode will share authorization, canonical storage, snapshots, indexing, retrieval, RAG and MCP services. Separate corpora and access policies select data. The current CLI handles two fixed sources with a 64 MiB limit per input. Introduce sharded manifests and streamed, bounded reads for larger releases. A logical source instance may span multiple physical files.
 
 **Tasks 015A and 015B.** [Bounded file processing](docs/architecture/file-processing.md) supports text PDFs, DOCX, Markdown, HTML, TXT, CSV and XLSX. Use the common canonical pipeline for persistence.
+
+**Tasks 015C and 015D.** [Private workspace ingestion and storage](docs/knowledge-base.md) use the common canonical, authorization and publication paths. Validate binary integrity and permission changes with PostgreSQL.
 
 ### Benchmark Regression Evaluation
 

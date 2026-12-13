@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
@@ -109,10 +109,11 @@ def check_request(request: Request, port: int):
     ):
         return JSONResponse({"detail": "Access denied"}, status_code=403)
     if request.url.path.startswith("/api/") and request.query_params:
+        expected = {"corpus", "version"} if request.url.path.endswith("/original") else {"corpus"}
         if not (
             request.url.path.startswith("/api/v1/documents/")
-            and list(request.query_params.keys()) == ["corpus"]
-            and len(request.query_params.getlist("corpus")) == 1
+            and set(request.query_params) == expected
+            and all(len(request.query_params.getlist(key)) == 1 for key in expected)
         ):
             return JSONResponse({"detail": "Invalid request"}, status_code=400)
     if request.method == "POST":
@@ -190,13 +191,31 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
         lib = library()
         a = lib.select(corpus)
         v = DocumentService(lib.auth).read(a.actor, corpus, document)
+        meta = v.source_metadata or {}
+        file = {}
+        if a.kind == "knowledge_base" and "raw_sha256" in meta:
+            file["file"] = dict(format=meta.get("format"), positions=meta.get("positions"))
         return dict(
+            **file,
             document_id=v.document_id,
             version_id=v.version_id,
             title=v.title,
             body=v.body,
             language=v.language,
             source_locator=v.source_locator,
+        )
+
+    @routes.get("/documents/{document}/original")
+    def download(document: UUID, corpus: UUID, version: UUID):
+        lib = library()
+        a = lib.select(corpus)
+        raw = DocumentService(lib.auth).original(a.actor, corpus, document, version)
+        return Response(
+            raw,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": 'attachment; filename="original.download"',
+            },
         )
 
     app.include_router(routes)
