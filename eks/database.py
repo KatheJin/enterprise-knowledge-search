@@ -10,7 +10,7 @@ from sqlalchemy.pool import NullPool
 
 from eks.settings import Settings
 
-EXPECTED_REVISION = "0004_lexical"
+EXPECTED_REVISION = "0005_library"
 
 
 def build_engine(settings: Settings, *, migration: bool = False) -> Engine:

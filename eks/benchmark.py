@@ -34,6 +34,8 @@ from tools.dataset_audit import SCIFACT, SLICE
 
 LABEL = "Local Benchmark"
 NAMES = {SLICE: "Enterprise Confluence Sample", SCIFACT: "BEIR SciFact"}
+# Fixed v1 keys survive display-name changes and physical sharding.
+NAMESPACES = {SLICE: "Enterprise Confluence Sample", SCIFACT: "BEIR SciFact"}
 IMPORTER = "importer"
 READERS = {SLICE: "confluence_reader", SCIFACT: "scifact_reader"}
 LOCAL_TENANT = uuid5(NAMESPACE_URL, "urn:eks:development:local-benchmark:v1")
@@ -163,6 +165,10 @@ def initialize(settings: Settings, bench: Benchmark, sources, manifest) -> str:
                 if not db.scalar(select(func.count()).select_from(model).filter_by(**fields)):
                     raise ProvisioningError()
             else:
+                if model is SourceInstance:
+                    fields["namespace"] = next(
+                        NAMESPACES[s.archive] for s in sources if s.source == fields["source_id"]
+                    )
                 db.add(model(tenant_id=bench.tenant, **fields))
                 db.flush()
         # Refuse drift including extra grants, even for an otherwise recognized tenant.

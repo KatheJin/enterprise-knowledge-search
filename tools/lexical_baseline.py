@@ -13,7 +13,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from eks.authorization import AccessDenied, AuthorizationService, bind_identity
-from eks.benchmark import NAMES, READERS, release_digest
+from eks.benchmark import NAMESPACES, READERS, release_digest
 from eks.database import build_engine, check_ready
 from eks.indexing import RECIPE, IndexOperator, logical_digest
 from eks.search import InvalidPage, Request, SearchService
@@ -41,7 +41,7 @@ def expected_digest(src, payload, manifest):
 
     def rows():
         for item in records(src, payload):
-            identity = json.dumps([NAMES[src.archive], item.external_id], ensure_ascii=False)
+            identity = json.dumps([NAMESPACES[src.archive], item.external_id], ensure_ascii=False)
             yield (
                 hashlib.sha256(identity.encode()).hexdigest(),
                 hashlib.sha256(item.content_json().encode()).digest(),
