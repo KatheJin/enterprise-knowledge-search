@@ -33,6 +33,8 @@ Plan PDF, DOCX, Markdown, HTML and bounded folder imports, followed by CSV and X
 
 Benchmark Mode and Knowledge Base Mode will share authorization, canonical storage, snapshots, indexing, retrieval, RAG and MCP services. Separate corpora and access policies select data. The current CLI handles two fixed sources with a 64 MiB limit per input. Introduce sharded manifests and streamed, bounded reads for larger releases. A logical source instance may span multiple physical files.
 
+**Tasks 015A and 015B.** [Bounded file processing](docs/architecture/file-processing.md) supports text PDFs, DOCX, Markdown, HTML, TXT, CSV and XLSX. Use the common canonical pipeline for persistence.
+
 ### Benchmark Regression Evaluation
 
 Freeze benchmark inputs and digests, active generation, ranking configuration, access scope, query split, judgments, workload and measurement conditions. Test additions in independent corpora. Require unchanged baseline membership, recipe and exact ranked results on a fixed build. Compare latency and resource costs under controlled load. Report any drift separately. Preserve the full 511,962-document EnterpriseRAG-Bench retrieval, performance and RAG evaluation goal subject to rights, resource and coverage gates.
