@@ -566,6 +566,138 @@ article {
   line-height: 1.75;
   font-size: 16px;
 }
+.manage-button {
+  margin-left: auto;
+  margin-right: 10px;
+  color: var(--blue);
+  background: var(--wash);
+  border-color: #dadfff;
+}
+.manage {
+  width: min(620px, 95vw);
+}
+.manage .row {
+  z-index: 1;
+}
+.manage fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.manage label {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+  margin: 18px 0;
+}
+.manage p {
+  font-size: 14px;
+  margin: 12px 0;
+  line-height: 1.5;
+}
+.manage label input,
+.manage select {
+  color: var(--ink);
+  font-weight: 400;
+  display: block;
+  width: 100%;
+  padding: 12px;
+  margin-top: 7px;
+  border: 1px solid #c4ccdc;
+  border-radius: 9px;
+  background: white;
+}
+.picker {
+  position: relative;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 20px 10px;
+  color: var(--blue);
+  border: 1px dashed #939df7;
+  border-radius: 12px;
+  background: #f7f8ff;
+}
+.picker .lucide {
+  width: 26px;
+  height: 26px;
+}
+.picker:focus-within {
+  outline: 3px solid #838bf5;
+}
+.picker input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.manage ul {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+  max-height: 28vh;
+  overflow: auto;
+}
+.manage li,
+.manage li b,
+.actions,
+.file-bar,
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.manage li,
+.file-bar {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--edge);
+  padding: 9px 2px;
+  font-size: 14px;
+}
+.manage li b {
+  font-weight: 500;
+  font-size: 13px;
+  flex-shrink: 0;
+  max-width: 55%;
+}
+.manage li {
+  padding: 6px 2px;
+  line-height: 18px;
+}
+.good {
+  color: #096957;
+}
+.bad {
+  color: #ad3528;
+}
+.actions,
+.file-bar {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.file-bar {
+  color: var(--soft);
+  border-top: 1px solid var(--edge);
+}
+.file-bar button,
+.pagination button {
+  background: var(--wash);
+  color: var(--blue);
+}
+.pagination {
+  margin-top: 18px;
+  justify-content: center;
+}
+.pagination select {
+  border: 1px solid var(--edge);
+  padding: 6px;
+  border-radius: 5px;
+}
+
 @media (max-width: 1000px) {
   .shell {
     grid-template-columns: 232px minmax(0, 1fr);

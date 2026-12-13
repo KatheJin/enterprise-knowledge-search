@@ -17,8 +17,40 @@ export type Hit = {
   excerpt: string
 }
 export type Page = { hits: Hit[]; cursor: string | null }
-export type Detail = Omit<Hit, "score" | "excerpt"> & { body: string; language: string | null }
-export type Session = { token: string; expires_in: number }
+export type Detail = Omit<Hit, "score" | "excerpt"> & {
+  body: string
+  language: string | null
+  file?: {
+    format: string
+    positions: { unit: string; number: number; start: number; end: number; sheet?: string }[]
+  }
+}
+export type Session = { token: string; expires_in: number; challenge?: string }
+
+export async function download(doc: Detail, corpus: string, token: string) {
+  const result = await fetch(
+    "/api/v1/documents/" +
+      doc.document_id +
+      "/original?corpus=" +
+      corpus +
+      "&version=" +
+      doc.version_id,
+    {
+      headers: { Authorization: "Bearer " + token },
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    },
+  )
+  if (!result.ok) throw new Failure(result.status)
+  const url = URL.createObjectURL(await result.blob())
+  const a = document.createElement("a")
+  a.href = url
+  a.download = "original.download"
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
+}
 
 export class Failure extends Error {
   constructor(public status: number) {

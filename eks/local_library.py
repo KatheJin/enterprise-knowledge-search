@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from sqlalchemy import text
 
 from eks.authorization import Identity
-from eks.benchmark import LOCAL_TENANT, READERS, Benchmark
+from eks.benchmark import IMPORTER, LOCAL_TENANT, READERS, Benchmark
 from eks.database import EXPECTED_REVISION, build_engine, transaction, verify_target
 from eks.library import Assignment
 from eks.settings import ROOT, Settings
@@ -38,7 +38,10 @@ def profile(settings: Settings) -> tuple[Assignment, ...]:
     if settings.environment != "development" or BINDINGS.is_symlink():
         raise ValueError("Development profile required")
     bench = Benchmark(LOCAL_TENANT, BINDINGS)
-    sources = bench.sources(read_manifest(MANIFEST))
+    # A private-only installation has no benchmark assignments. Partial
+    # enrollment must still fail closed instead of guessing new identities.
+    enrolled = any(os.path.lexists(BINDINGS / role) for role in (IMPORTER, *READERS.values()))
+    sources = bench.sources(read_manifest(MANIFEST)) if enrolled else ()
     return tuple(
         Assignment(s.corpus, bench.actor(READERS[s.archive]), "benchmark") for s in sources
     ) + tuple(

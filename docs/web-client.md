@@ -17,6 +17,10 @@ Open `http://127.0.0.1:8001/` on the configured port. Use the [local web key](lo
 
 Refresh reloads grants and coverage. Changing corpus discards the results, pagination and detail state. Pages are retrieved again under live authorization, including previous pages. Opening a hit calls the current document endpoint and checks its version. The client renders plain text and treats missing titles explicitly. Scores are lexical rank values. The page time includes the browser round trip.
 
+## Working with local documents
+
+Follow the [knowledge base workflow](knowledge-base.md) for explicit operator startup, signing, uploads and publication. The ordinary reader can open extracted text, select a PDF page and download the matching original through an authenticated request. PDF selection counts Unicode code points in the stored body. React escapes all document text. No input markup is mounted. A temporary blob URL is revoked after the download begins.
+
 ## Task 001H verification
 
 Run `python -m tools.browser_check` on the qualified Windows machine with Chrome installed and the service port free. The harness binds an exclusive local server, sends the dedicated web password through a private pipe to a temporary browser profile and closes both. No browser download is required. Keep any generated screenshots under ignored `artifacts/ui` until reviewed. Never capture real hits, private libraries or filled credentials for publication.

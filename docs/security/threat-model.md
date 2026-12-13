@@ -82,6 +82,12 @@ If a writer already holds the conflicting policy lock, a revocation can wait for
 - Commit or roll back on every exit including cancellation. Reset on return and discard any connection with uncertain state. Test reuse with a pool of one. Custom settings are writable by the application role, so this design assumes trusted parameterized application SQL. RLS reduces accidental cross-tenant access. It cannot secure arbitrary SQL execution under that role.
 - Keep live authorization checks in the service and use database policies as a second boundary. Revisit complex policy joins for concurrency races under real transactions. Integration tests must run as actual runtime roles.
 
+## Local documents and workstation trust
+
+The [companion](../local-api.md) splits the HTTP runtime and privileged operations into different processes. Only a signed, bounded, same-origin command can cross the operator pipe. The operator can act on any enrolled private workspace on this workstation. The processes and checkout share a trusted OS user. This separation does not protect against local code execution, a malicious extension, replacement of the client bundle or theft of private files. Keep the browser profile and checkout private. Use only the exact loopback address of your own foreground server.
+
+Parse selected bytes out of process with bounded memory and time. Reject untrusted paths, active Office packages and external object relationships. The format checks do not establish that originals are safe to open. Deliver them only as attachments after live grant, current-version and digest checks. A local user with database or backup access can inspect originals. Plan protected backups and host access separately. See the [storage contract](../knowledge-base.md#storage-and-access).
+
 ## Required denial matrix
 
 Run every applicable surface above with two tenants sharing external IDs, an allowed user, a revoked user and a missing identity. Exercise explicit deny, unauthorized writes, removed membership, deleted document and archived version. Verify no restricted text, IDs, counts, cache entries or evidence escape.

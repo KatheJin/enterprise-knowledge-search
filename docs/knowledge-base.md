@@ -2,6 +2,27 @@
 
 Run the [development setup](development.md) including `python -m alembic upgrade head` first. Use a trusted local account with a private checkout. Keep the existing bindings and volume. This Windows development tool verifies the local Docker context, project identity and resource reserves. Select only a dedicated folder of documents that you are authorized to process. Never choose a profile, repository, system, credentials or shared writable directory.
 
+## Browser workflow
+
+Install the current Python lock, migrate and build the [React client](web-client.md). Ensure the configured port is free. A personal library can start without any benchmark credentials or datasets. On a new checkout pair once with `python -m tools.pair` and `python -m tools.workbench pair`. These commands reuse existing valid keys and reject malformed ones.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.workbench serve
+```
+
+1. Open the exact loopback URL of your own process, normally `http://127.0.0.1:8001/`. Sign in with the reader key in `.eks-bindings/web_login`.
+2. Choose **Manage files** and unlock with the separate `.eks-bindings/web_operator` key. Keep these local secrets out of shell history, URLs, logs and screenshots. Closing the panel releases the in-memory signing key. Sign out when finished.
+3. Select an existing private destination or choose **Create a knowledge base** and enter a name. The picker excludes benchmarks. All workspaces here belong to one trusted workstation profile. Anyone with its reader key can see every authorized workspace.
+4. Select one or more supported files, review names and choose **Import**. Browser identities use the basename. Choose the CLI for relative subdirectories. Imports run in order. A matching name in the same workspace updates that logical file. Failures appear first. Fix and retry failed files. A successful write remains committed even if you close the page.
+5. Choose **Build and publish** to index the committed state. Review any failed items first. Then choose **Search knowledge base**, enter a keyword and open a result. The page selector displays text from one PDF page. Other formats show extracted text. **Download original** requests fresh authorization and saves the exact bytes as `original.download`.
+6. Stop your foreground service with Ctrl+C. For a read-only session use `python -m eks --library`. It has no operator endpoint. Refresh after a grant change. Restart a read-only server to discover newly created workspace bindings.
+
+![Generated sample import with a damaged PDF rejected](screenshots/import.png)
+
+![Second page of a generated PDF with an authorized download control](screenshots/page.png)
+
+Keep the complete checkout, local credentials, browser and machine account private. Do not expose this service to a network or install untrusted extensions. If a response is lost, check the library and index status before creating another workspace or publishing again. Use the [API boundary](local-api.md) for details.
+
 ## Operator commands
 
 Run from the repository root. Supply an absolute local folder. In this example replace the path and file names with your own. Choose one import form per batch.

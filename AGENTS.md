@@ -28,6 +28,8 @@
 
 - Use only generated samples for knowledge base qualification. Never scan a personal directory. Keep [file intake](docs/knowledge-base.md) bounded, respect the original attachment and version checks, and never grant readers write or operator access.
 
+- Run the [workbench protocol](docs/reports/local-knowledge.md) only against generated samples. Keep reader-only startup separate, verify signature replay and never move operator work into the web process. Keep the private benchmark ledger in memory during regression.
+
 ## Verification from the repository root
 
 Use Python 3.12 and the standard library for the audit.
