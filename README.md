@@ -49,7 +49,7 @@ The [language-agnostic design](docs/architecture/overview.md#language-agnostic-a
 | To review | Start here |
 | --- | --- |
 | Milestones and next task | [Roadmap](PLANS.md) |
-| Application verification | [Windows qualification](docs/reports/windows-qualification.md) |
+| Application verification | [Foundation on Windows](docs/reports/windows-qualification.md) · [Canonical persistence](docs/reports/canonical-persistence.md) |
 | Boundaries and ranking | [Architecture](docs/architecture/overview.md) |
 | Identity and rollback | [Data model](docs/architecture/data-model.md) · [Index lifecycle](docs/architecture/index-lifecycle.md) |
 | Access and revocation | [Threat model](docs/security/threat-model.md) |
