@@ -31,8 +31,10 @@ jobs:
       - name: Initialize fresh runner databases
         run: |
           python -m tools.init_local
+          python -m tools.smoke --offline
           docker compose -p eks-foundation -f compose.yaml up -d --wait --wait-timeout 120 postgres
           docker compose -p eks-foundation -f compose.yaml exec -T postgres postgres --version
+          docker compose -p eks-foundation -f compose.yaml ps
       - name: Migrate and probe the ephemeral development database
         run: |
           python -m alembic upgrade head

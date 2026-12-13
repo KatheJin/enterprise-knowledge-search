@@ -53,13 +53,14 @@ Use only the newly bootstrapped project databases. Check that the local environm
 & $python -m alembic upgrade head
 & $python -m alembic current
 & $python -m pytest -q
+& $python -m tools.smoke --offline
 & $python -m tools.smoke
 docker compose -p eks-foundation -f compose.yaml ps
 docker stats --no-stream eks-foundation-postgres-1
 docker ps --filter name=statusmonitor --format '{{.Names}} {{.Status}}'
 ```
 
-Stop on a failed command. The smoke check starts a short-lived Uvicorn child, sends loopback HTTP requests and terminates only that child. To keep the API running, use `python -m eks` with the same interpreter. Default address is `127.0.0.1:8001`. Check from another terminal with `Invoke-RestMethod http://127.0.0.1:8001/health/live` and `Invoke-RestMethod http://127.0.0.1:8001/health/ready`. Stop it with Ctrl+C.
+Stop on a failed command. The smoke check starts a short-lived Uvicorn child, sends loopback HTTP requests and terminates only that child. The `--offline` variant points that process at a bound, non-listening loopback port and expects 503 from readiness without affecting PostgreSQL. To keep the API running, use `python -m eks` with the same interpreter. Default address is `127.0.0.1:8001`. Check from another terminal with `Invoke-RestMethod http://127.0.0.1:8001/health/live` and `Invoke-RestMethod http://127.0.0.1:8001/health/ready`. Stop it with Ctrl+C.
 
 | Endpoint | Success | Failure |
 | --- | --- | --- |
