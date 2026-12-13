@@ -16,6 +16,7 @@
 
 ## Architecture invariants
 
+- Keep [static ingestion](docs/static-ingestion.md) isolated. Only the local benchmark in verified `eks_dev` may receive the pinned corpus inputs. All tests and CI use synthetic fixtures. Preserve `.eks-bindings`, source files, database credentials and existing grants. Keep private CLI logs in ignored `artifacts/ingestion`. Record partial runs separately from completed imports. Never infer deletion from incomplete files.
 - Encapsulate native formats in connectors. Keep source identity, content hash, document version, corpus selection and serving generation separate. Submit one canonical event per transaction through `CanonicalWriteService`. Preserve the v1 byte contract and test conflicting replays under concurrency.
 - Keep `tenant_id` first in domain keys and foreign keys. Verify forced RLS, direct SQL denial, independent revocation commits and single-connection reuse against PostgreSQL. Bind a trusted principal only within a transaction. Never grant the runtime direct domain writes or expose management credentials through the API.
 - Keep applied migrations and their numbered SQL files unchanged. Use a forward revision, update `EXPECTED_REVISION` and exercise clean and repeated upgrades. Provision synthetic tenants only on the verified `eks_test` target.

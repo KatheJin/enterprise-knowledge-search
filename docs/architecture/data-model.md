@@ -1,6 +1,6 @@
 # Canonical document model
 
-Task 001B implements eleven tables in `eks` at `0002_canonical`. The Alembic version stays in `eks_meta`. See the [DDL](../../migrations/sql/0002_tables.sql), [SQLAlchemy mappings](../../eks/models.py) and [security contract](../security/threat-model.md). Existing source data stays outside this schema during qualification.
+Task 001B implements eleven tables in `eks` at `0002_canonical`. The Alembic version stays in `eks_meta`. See the [DDL](../../migrations/sql/0002_tables.sql), [SQLAlchemy mappings](../../eks/models.py) and [security contract](../security/threat-model.md). Task 001C uses this model for two [static sources](../static-ingestion.md) in the local benchmark tenant. The current write functions require `0003_reauthorize`.
 
 ## Identity and relationships
 
@@ -71,11 +71,11 @@ Source language metadata may be absent or explicitly unknown. Keep missing value
 
 Neither language nor script participates in document identity, corpus selection, permissions or the public API contract. Test round trips for English, Chinese, Japanese, mixed scripts and combining characters, including a case with no language label.
 
-## Future mappings and projections
+## Static mappings and future projections
 
-Static connectors, sync runs, ordered corpus snapshots, chunks and serving generations remain planned. A snapshot will pin unique document/version pairs, a digest and an input watermark. A generation will bind the snapshot and retrieval recipe. A chunk will reference a version, chunker revision, ordinal and half-open code-point span. Live authorization continues across generation switches.
+Sync runs, ordered corpus snapshots, chunks and serving generations remain planned. A snapshot will pin unique document/version pairs, a digest and an input watermark. A generation will bind the snapshot and retrieval recipe. A chunk will reference a version, chunker revision, ordinal and half-open code-point span. Live authorization continues across generation switches.
 
-### Example mappings
+### Implemented static mappings
 
 | Input | Identity | Canonical payload | Kept outside the corpus |
 | --- | --- | --- | --- |

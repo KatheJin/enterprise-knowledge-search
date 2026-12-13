@@ -19,6 +19,10 @@ All eleven tables enable and force RLS. The other eight tables have no runtime S
 
 [Real role tests](../../tests/application/test_authorization.py) cover direct SQL, spoofing, membership loss, grant revocation on a separate committed connection, tombstones, authority outage and single-backend reuse. [Persistence tests](../../tests/application/test_canonical.py) cover tenant FKs, detached links, replay, concurrency and rollback. The broader surface matrix below remains a release gate as those features arrive.
 
+## Local benchmark ingestion
+
+The trusted operator creates two sources and corpora, an import-only actor for both and a read-only actor for each. Each binding has a separate random file under the ignored `.eks-bindings` directory. Restrict the checkout with local filesystem ACLs. Anyone with access to the checkout and all credentials is trusted. Refuse missing or changed bindings and grant drift on reuse. The initialization path uses the scoped owner for catalog provisioning. The operator also uses it in read-only transactions to count rows and compare provenance. All payload writes and payload verification reads use the restricted runtime and existing services. See [the ingestion boundary](../static-ingestion.md).
+
 ## Assets and boundaries
 
 Protect source credentials, document text and metadata, embeddings, snippets, query history, judgments, permissions and audit trails. Treat clients, corpus selectors, connector payloads, document instructions, tool arguments and cached results as untrusted. A tenant administrator has authority only within that tenant. The application and primary authorization store are trusted enforcement components. A compromised superuser, host or authorized recipient requires separate operational controls.
