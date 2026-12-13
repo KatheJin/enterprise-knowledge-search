@@ -1,6 +1,23 @@
 # Threat model and authorization contract
 
-**Accepted design for implementation and testing.** Task 001A implements separate database roles, protected migration targets and health-only endpoints. See [role boundaries](../development.md). No domain tables, tenant policies, authentication or production authorization exist yet. The first domain read must carry an authenticated tenant, principal and action. Deny by default when identity, membership, policy, visibility or freshness cannot be established.
+**Accepted design, implementation under review.** Task 001B enforces the following internal operations on PostgreSQL 16. The HTTP surface remains health-only. Authentication, delegated administration, worker identities and retrieval surfaces are future work. See [role boundaries](../development.md) and [ADR 0005](../adr/0005-canonical-persistence.md).
+
+## Current enforcement
+
+The trusted test provisioner assigns each tenant principal a separate random 256-bit binding. Store only the SHA-256 digest on the principal. The secret is a bearer credential. Protect it from logging, reuse and disclosure. UUIDs and custom PostgreSQL settings are caller-writable. Possessing another principal's identifiers alone fails the digest check. A future authentication adapter must validate the authenticated subject, tenant membership and selected scope, then obtain a server-side binding with rotation and expiry. Never deserialize an `Identity` from an HTTP request.
+
+`AuthorizationService` verifies the project, login and role. Parameterized `set_config(..., true)` binds `eks.tenant_id`, `eks.principal_id`, `eks.binding` and `eks.corpus_id` inside one transaction. `eks.allowed` checks the digest, active tenant membership and specific action. The service rejects unsupported actions, missing context and database failures. Every new call uses a fresh transaction. Successful checks are never cached. A detached object is a snapshot already disclosed to that caller. Never reuse one for a later request.
+
+| Operation | Enforcement on the primary |
+| --- | --- |
+| Read corpus and current document | Runtime SELECT policies `readable_corpus`, `live_document` and `live_version` verify the requested scope, live read grant and, for documents, active corpus link, current revision and no tombstone. No historical read grant exists. |
+| Import or unlink | Runtime can execute `ingest` and `detach`. Each checks `can_import`. Import also checks all associated corpora to prevent a writer from taking over an inaccessible document. Detach affects only the bound corpus. Import grants convey no SELECT rights by themselves. |
+| Change a grant | `LocalGrantManager` uses a separate verified, nonpooled migrator connection and `set_grant` checks active `can_manage` membership. No role switch occurs here. A grant and revision increment commit together. Runtime cannot execute this function or write any table. |
+| Provision or migrate | Only trusted local operators have migration credentials. Explicit owner selection is reserved for migrations and scoped synthetic provisioning in `eks_test`. Owners remain subject to a tenant-qualified `scoped_owner` policy with both USING and WITH CHECK on all eleven tables. |
+
+All eleven tables enable and force RLS. The other eight tables have no runtime SELECT policy or table privileges. The owner is a non-login, non-bypass role. All five definer functions use `pg_catalog, pg_temp` and qualified application names with PUBLIC execution revoked. The migrator can still assume the owner role for deployment. Keep it and the bootstrap login out of application pools. The test provisioner is trusted. A compromised database operator, leaked bearer proof or arbitrary SQL in a bound transaction exceeds this boundary. Canonical formatting relies on trusted import code. An authorized importer can supply payloads, and may infer key collisions from write outcomes. Expose no raw database diagnostics to clients.
+
+[Real role tests](../../tests/application/test_authorization.py) cover direct SQL, spoofing, membership loss, grant revocation on a separate committed connection, tombstones, authority outage and single-backend reuse. [Persistence tests](../../tests/application/test_canonical.py) cover tenant FKs, detached links, replay, concurrency and rollback. The broader surface matrix below remains a release gate as those features arrive.
 
 ## Assets and boundaries
 

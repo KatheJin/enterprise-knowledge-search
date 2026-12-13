@@ -1,6 +1,6 @@
 # Enterprise Knowledge Search Platform
 
-**Under Active Development · Phase 1 — Application Engineering Foundation**
+**Under Active Development · Phase 1 — Canonical persistence**
 
 This project aims to let people search across enterprise sources while respecting current access permissions. The first milestone is reproducible document retrieval. Generated answers and Model Context Protocol (MCP) tools will use the same retrieval and authorization services later.
 
@@ -8,7 +8,9 @@ This project aims to let people search across enterprise sources while respectin
 
 The Python application exposes two loopback health endpoints. `GET /health/live` tests the process. `GET /health/ready` checks a scoped PostgreSQL 16 connection, project identity, role and migration revision. The foundation includes transactional sessions, Alembic, structured request logs and independent development and test databases. Search and document APIs are still planned.
 
-See the [developer setup and verification guide](docs/development.md) for the locked environment, Windows resource checks and first startup. A clean checkout can run the offline subset with Python 3.12.
+Task 001B adds an internal [canonical store](docs/architecture/data-model.md) for exact source identities, immutable Unicode versions, corpus links and import observations. PostgreSQL enforces tenant keys and live access policies. The application services accept trusted internal identities. Synthetic integration tests provision only the test database. The [security decision](docs/adr/0005-canonical-persistence.md) awaits review.
+
+See the [developer setup and verification guide](docs/development.md) for the locked environment, Windows resource checks and upgrades. A clean checkout can run the offline subset with Python 3.12.
 
 ```powershell
 python -m venv .venv  # Only when the project environment does not yet exist
@@ -40,7 +42,7 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
-Further Phase 1 work covers a canonical document model, tenant isolation, two static connectors, corpus selection, PostgreSQL full-text search, a search API and a minimal web UI. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
+Further Phase 1 work covers two static connectors, corpus selection, PostgreSQL full-text search, a search API and a minimal web UI. BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate acceptance gates.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 

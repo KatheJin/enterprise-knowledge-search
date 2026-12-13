@@ -10,3 +10,4 @@ Preserve prior decisions by linking a superseding record if the design changes.
 | [0002 — Identity and index publication](0002-identity-and-generations.md) | Can we replay imports and roll back safely? |
 | [0003 — Live authorization](0003-live-authorization.md) | What enforces a committed revocation when indexes are stale? |
 | [0004 — Evaluation integrity](0004-evaluation-integrity.md) | What conclusions do the available data support? |
+| [0005 — Canonical persistence and access](0005-canonical-persistence.md) (proposed) | How do concurrent writes, identity binding and live authorization interact? |

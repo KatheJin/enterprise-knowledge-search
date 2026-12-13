@@ -2,7 +2,7 @@
 
 ## Scope
 
-- Read [PLANS.md](PLANS.md) and the relevant [decisions](docs/adr/README.md) before changing a boundary. The Phase 0 design is accepted. Task 001A covers health, configuration, isolation, migrations and tests. Domain tables begin in Task 001B.
+- Read [PLANS.md](PLANS.md) and the relevant [decisions](docs/adr/README.md) before changing a boundary. Phase 0 and the engineering foundation are accepted. The [canonical store](docs/architecture/data-model.md) and its permission model require architecture and security review before merge.
 - Use a focused branch from a verified base. Inspect the working tree first and preserve unrelated edits. Keep changes reviewable, include the exact commands run and wait for review before merging. Never force-push.
 - Update public documentation in English. Separate implemented behavior, proposed designs, estimates and measured outcomes. Record unknown versions or rights explicitly.
 
@@ -16,7 +16,9 @@
 
 ## Architecture invariants
 
-- Encapsulate native formats in connectors. Keep source identity, body hash, document version, corpus selection and serving generation separate.
+- Encapsulate native formats in connectors. Keep source identity, content hash, document version, corpus selection and serving generation separate. Submit one canonical event per transaction through `CanonicalWriteService`. Preserve the v1 byte contract and test conflicting replays under concurrency.
+- Keep `tenant_id` first in domain keys and foreign keys. Verify forced RLS, direct SQL denial, independent revocation commits and single-connection reuse against PostgreSQL. Bind a trusted principal only within a transaction. Never grant the runtime direct domain writes or expose management credentials through the API.
+- Keep applied migrations and their numbered SQL files unchanged. Use a forward revision, update `EXPECTED_REVISION` and exercise clean and repeated upgrades. Provision synthetic tenants only on the verified `eks_test` target.
 - Preserve original Unicode and unknown language metadata. Keep language-specific analysis and model versions in retrieval configuration. A language change cannot alter document identity, corpus membership, access rules or the API contract.
 - Require tenant context, current authorization and live visibility for each disclosure. Fail closed. An index switch cannot restore a grant or deleted document. Exercise negative and replay cases with changes to these boundaries.
 

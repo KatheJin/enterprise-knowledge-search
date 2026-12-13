@@ -4,7 +4,7 @@
 
 ## Deployment and module boundaries
 
-The Python package separates the FastAPI entry point from settings, SQLAlchemy transaction handling and Alembic migrations. It uses PostgreSQL 16 with an empty application schema. A future background worker will reuse these modules under its own role and pool when imports and indexing arrive. No idle worker or queue is deployed. The diagram shows the target design, including the planned search backend and React/TypeScript client.
+The Python package separates FastAPI and settings from the internal [canonical store](data-model.md). `eks.canonical` defines the domain inputs and v1 serialization. `eks.models` maps PostgreSQL 16 relations. `eks.services` coordinates document, corpus and import actions through `eks.authorization` and `eks.repository`. Database sessions and target checks live in `eks.database`. Alembic owns DDL, policy definitions and atomic write functions. A future worker will use its own role and pool. The diagram shows the target design, including the planned worker, search backend and React/TypeScript client.
 
 ```mermaid
 flowchart TD

@@ -1,6 +1,6 @@
 # Application foundation
 
-Task 001A supports Python 3.12 on Windows AMD64 and Linux x86-64. Run commands from the repository root. The offline dataset audit remains independent. Application tests need no source datasets.
+Use Python 3.12 on Windows AMD64 or Linux x86-64. Run commands from the repository root. The offline dataset audit remains independent. Application tests need no source datasets.
 
 ## Install and verify the lock
 
@@ -58,9 +58,13 @@ The same resource checks apply. The guard rejects an existing project container 
 
 ## Migrate, test and exercise real HTTP
 
-Use only the newly bootstrapped project databases. Check that the local environment selects `development` for the first upgrade. The suite explicitly switches to the test login and migrates only `eks_test`. Keep the same terminal and interpreter.
+Use only the verified project databases. On an existing healthy foundation server keep the container, network, volume, credentials and `.env`. Skip initialization. Check local Docker context, project identity, ports and [resource reserves](resource-budget.md) before running. Confirm `development` for `eks_dev`. Run `alembic current` before changing either database. Expect a fresh project, `0001_foundation` or `0002_canonical`. Stop on unexpected state.
+
+`0002_canonical` adds the [domain schema](architecture/data-model.md), forced RLS and guarded operations. No tenants are seeded by migration. Readiness requires this revision. Running the previous application against an upgraded database will report not ready. Keep code and schema aligned. The pytest fixtures switch explicitly to `eks_test`. Each test uses fresh random tenant identities where needed. Synthetic rows remain there between runs. Never clean a shared environment to run tests.
 
 ```powershell
+& $python -m alembic current
+& $python -m alembic upgrade head
 & $python -m alembic upgrade head
 & $python -m alembic current
 & $python -m pytest -q
@@ -86,8 +90,8 @@ Logs contain a generated request ID, route template, status and duration. The re
 | --- | --- |
 | `eks_bootstrap` | Container initialization only. Owns the two new databases and sets a random cluster marker. The application never loads its password. |
 | `eks_{dev,test}_owner` | NOLOGIN schema owner. Can create schemas only in its assigned database. Owns `eks_meta` and the migrated `eks` schema. |
-| `eks_{dev,test}_migrator` | Restricted login with explicit [role switching](https://www.postgresql.org/docs/16/role-membership.html). Uses a nonpooled connection and `SET LOCAL ROLE` inside the migration transaction. |
-| `eks_{dev,test}_runtime` | Non-owner, no elevated administration or RLS bypass, no migration membership. Only CONNECT to its assigned project database, schema USAGE and SELECT on the revision table. No domain tables exist. |
+| `eks_{dev,test}_migrator` | Non-inheriting deployment login with explicit [role switching](https://www.postgresql.org/docs/16/role-membership.html) on a nonpooled connection. The trusted local grant path can call `set_grant` without switching roles and requires a manager binding. |
+| `eks_{dev,test}_runtime` | Non-owner with no RLS bypass or migration membership. CONNECT only to the assigned database. Schema USAGE, revision SELECT, RLS-filtered corpus, document and version SELECT, and EXECUTE on `allowed`, `visible_document`, `ingest` and `detach`. No direct domain writes. |
 
 `eks/settings.py` derives database and role names from the environment. The runtime opens only its role credential and the cluster identity file. Local operators with filesystem access to all secret files remain trusted. Compose mounts each secret into the database container. Production will need separate secret delivery per process.
 

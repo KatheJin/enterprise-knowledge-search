@@ -1,6 +1,6 @@
 # Delivery plan
 
-Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/reports/windows-qualification.md) in [PR #2](https://github.com/KatheJin/enterprise-knowledge-search/pull/2). Task 001B is the next planned increment. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
+Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/reports/windows-qualification.md) in [PR #2](https://github.com/KatheJin/enterprise-knowledge-search/pull/2). Task 001B is under architecture and security review. Mark a gate complete only with a reproducible command, a reviewed result and a linked change.
 
 ## Phase 0 — Architecture & Feasibility
 
@@ -11,8 +11,9 @@ Phase 0 architecture is approved. Task 001A passed [Windows qualification](docs/
 ## Phase 1 — Static Retrieval MVP
 
 1. **Task 001A — engineering foundation.** [Setup and acceptance](docs/development.md) cover locked packages, loopback health, structured request logs, role isolation, guarded migrations and CI. [Windows verification](docs/reports/windows-qualification.md) includes recovery after interrupted first startup. Keep clean runner tests independent of workstation data. A worker process waits for an actual background job.
-2. **Task 001B — canonical persistence.** Introduce tenant-scoped keys, current authorization and denial tests at the first domain read and write. Define source identity, corpus membership, immutable versions and replay behavior with synthetic fixtures. Then add the Confluence and BEIR connectors in a separate increment. Preserve external IDs and provenance. Replaying either import must create no duplicate identities or versions. Exclude questions and qrels from searchable content.
-3. Build a PostgreSQL FTS generation and surface paginated document hits via FastAPI and a minimal React/TypeScript UI. Support explicit corpus switching and authorized reads.
+2. **Task 001B — canonical persistence.** The [physical model](docs/architecture/data-model.md) and internal services implement tenant-scoped identity, corpus membership, immutable versions, idempotent observations and live authorization. Review [ADR 0005](docs/adr/0005-canonical-persistence.md), forced RLS, the local management boundary and real PostgreSQL concurrency and denial tests before merge.
+3. **Task 001C — proposed static ingestion.** After review, map Confluence and BEIR into canonical inputs. Define stable event keys, preserve external IDs and provenance, bound parsing and replay each import without duplicate identities, versions or observations. Keep questions and qrels outside the corpus. Start with synthetic contract tests.
+4. Build a PostgreSQL FTS generation and surface paginated document hits via FastAPI and a minimal React/TypeScript UI. Support explicit corpus switching and authorized reads.
 
 Exit with end-to-end tests for both formats, repeatable ranking and ties, corpus switching, missing scope, cross-tenant denial, post-commit revocation and failed build isolation. A fresh database must migrate and load synthetic fixtures in CI.
 
