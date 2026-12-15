@@ -45,6 +45,8 @@ Freeze benchmark inputs and digests, active generation, ranking configuration, a
 
 ## Phase 2 — Retrieval Quality
 
+**Task 020A in review.** Keep [the BM25 protocol](docs/architecture/bm25.md) frozen. Require real PostgreSQL permissions, independent generation verification, the 807-query FTS regression and a separate signed-off experiment before enabling another product profile.
+
 Establish the English query to English document baseline first. Implement separate BM25 and vector experiments, then hybrid fusion and reranking. Compare each with the frozen FTS baseline using [the same evaluation contract](docs/architecture/overview.md). Group identical train texts, exclude test collisions, freeze validation and document every parameter. Exit with reproducible document-level metrics, latency and resource measurements, error analysis and a recorded adopt/defer decision for each approach. Reserve test for a predeclared final comparison.
 
 ## Phase 2B — Multilingual & Cross-lingual Retrieval

@@ -114,6 +114,18 @@ Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An ex
 
 ## Planned platform
 
+Task 020A adds an experimental [BM25 retrieval profile](docs/architecture/bm25.md) behind SearchService and the local CLI. FTS stays the default. Windows qualification and the matched SciFact comparison remain pending. Existing installations should stay on the qualified main branch until review.
+
+After a guarded forward migration, use an existing current snapshot. Inspect status before building and keep identifiers and hit output private. Replace the placeholder with a verified local corpus UUID. A private knowledge base uses its own UUID for search. The benchmark shortcuts remain available.
+
+```powershell
+& $python -m tools.corpora list
+& $python -m tools.bm25 $corpus status
+& $python -m tools.bm25 $corpus build
+& $python -m tools.search $corpus --profile bm25-en-v1
+& $python -m tools.search $corpus --profile fts-en-or-v1
+```
+
 BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate [acceptance gates](PLANS.md). Future evaluation retains the full 511,962-document EnterpriseRAG-Bench goal.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
