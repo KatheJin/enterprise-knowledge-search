@@ -1,12 +1,14 @@
 # Enterprise Knowledge Search Platform
 
-**Task 020A · Full-text search and BM25 on PostgreSQL · Draft for review**
+**Accepted retrieval methods · PostgreSQL full-text search and BM25**
 
 Search authorized documents in a local React workspace, through the REST API or from the command line. PostgreSQL checks live access and document versions for each page. The [Windows qualification](docs/reports/static-mvp.md) covers 5,372 documents and reproduces 807 frozen SciFact rankings.
 
 Create a private knowledge base, import local files, publish a search index and open matching pages. The [Phase 1.5 qualification](docs/reports/local-knowledge.md) covers seven formats, original bytes, authorization and benchmark integrity.
 
 Choose **Full text** (default) or **BM25** for a corpus with a current BM25 publication. In the [Windows comparison](docs/reports/scifact-bm25.md), BM25 reached validation Recall@10 of **0.751423** against **0.588313** for FTS. The 807 frozen FTS rankings matched exactly. All 300 Test queries remain held out. The [review follow-up](docs/reports/bm25-qualification.md) records the independent BM25 reference and separates coverage checks, ranking and service latency.
+
+Task 020B-1 adds an [isolated CPU embedding experiment](docs/architecture/embedding.md) with [synthetic qualification results](docs/reports/embedding-cpu.md). It runs outside the web application. No model is needed to use search. See the [separate setup](docs/development.md#isolated-embedding-experiment) for the local experiment.
 
 ![BM25 results from generated Orchard Atlas files](docs/screenshots/orchard-bm25.png)
 

@@ -1,4 +1,7 @@
 .venv/
+.venv-embedding/
+*.npy
+*.npz
 .idea/
 __pycache__/
 *.py[cod]
