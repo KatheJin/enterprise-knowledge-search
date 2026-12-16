@@ -39,7 +39,7 @@ One Windows machine with 13.86 GiB visible RAM, eight cores and 16 logical proce
 
 These are admission estimates, separate from measured usage. The driver checks at batch boundaries and samples roughly every 50 ms where scheduling permits. A missed cushion triggers a wait at 30-second intervals for up to ten minutes. A sampled reserve breach ends the run at the next safe boundary. Release the experiment process on failure. Never reclaim another project's resources.
 
-Measure process-cold Python imports separately from verified model loading, which includes file hashing, dependency checks, native imports and session setup. No shared caches are cleared. Time the first query separately. Warm measurements use `perf_counter`, three passes per shape and a fixed order. Measure tokenization through validation, excluding text generation, admission waits, printing and post-call bookkeeping. Count both special tokens and the query prefix, excluding padding. The two synthetic words alternate across document rows. The query workload repeats a fixed 12-token input. Results are workload-specific.
+Measure process-cold Python imports separately from verified model loading, which includes file hashing, dependency checks, native imports and session setup. No shared caches are cleared. Time the first query separately. Warm measurements use `perf_counter`, three passes per shape and a fixed order. Measure tokenization through validation, excluding text generation, admission waits, printing and post-call bookkeeping. Count both special tokens and the query prefix, excluding padding. The two synthetic words alternate across document rows. Each timed query trial alternates two generated 12-token queries for 100 calls, 50 per query. The first query is outside those trials. Results are workload-specific.
 
 Each percentile uses nearest rank over individual timed **calls**. One document call covers a batch including any smaller final batch. CPU equivalents are process CPU seconds divided by timed wall seconds. Short series are sensitive to Windows CPU accounting granularity. Peak working set is a process lifetime counter. Private bytes and available memory are sampled extrema and can miss transients.
 
@@ -79,6 +79,34 @@ All 48 document trial summaries and three query summaries were present. The 5,23
 * At 1,000 short rows, batch 8 reached 95.60 rows/s compared with 92.86 for batch 4. The trial ranges overlap. At 128 tokens, batch 4 reached 22.50 rows/s with a 172.87 ms median call compared with 22.88 rows/s and 352.68 ms at batch 8. Keep four as the initial compromise for responsiveness. Consider eight for short, homogeneous offline work only after a fresh resource check. Batch 16 did not consistently improve throughput.
 * At 32 tokens and 1,000 rows the process used around 1.76–1.90 logical CPU equivalents during timed calls, approximately 11–12% of the 16 logical processor capacity. This includes process overhead. It is separate from the whole-machine CPU sample.
 * The 19 synthetic unit tests passed locally in the experiment environment. The application environment and experiment lock checks and both Ruff checks passed. [Application CI](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49718340757) on the implementation commit passed 254 tests and 7 subtests, including real PostgreSQL on an ephemeral runner. [Dataset audit CI](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/49718340787) passed its 22 tests separately. Those tests overlap with the full suite. CI did not load BGE. No workstation database test was needed for this isolated change.
+
+## Review correction and future records
+
+Task 020B-1A corrects the query workload description above from the original driver at `69ac50c`. All measurements remain those of the original run. No historical trial file has been reconstructed. The original worker sampled again for its admission message without enforcing that reading and did not recheck the full cushion after import. Its reported minimum does not establish that the new admission checks would have passed.
+
+Future runs check the full 2,496 MiB before import and again before load. The separate import and load timers exclude any intervening wait. The load timer now includes tokenizing the fixed instruction once. Timed calls still encode each input once and now validate retained content. Compare future timings as measurements of a revised implementation, with the same generated workload. Keep runs separate. See the [sampling limits](../architecture/embedding.md#input-admission-and-resource-checks-after-review).
+
+### Optional local reproduction
+
+Use the [isolated environment](../development.md#isolated-embedding-experiment) with verified local assets and the same reserves. Choose one command at a time. Smoke mode exercises real inference, body validation and truncation without the timed series. Only `smoke_complete` and exit zero indicate a successful smoke check.
+
+```powershell
+$ep = '.\.venv-embedding\Scripts\python.exe'
+& $ep -m tools.embedding_check --smoke
+```
+
+For a future **full** measurement on a clean checkout, use the following commands. Supply the generated filename printed after successful recording, without a directory.
+
+```powershell
+& $ep -m tools.embedding_check --record
+if ($LASTEXITCODE -ne 0) { throw 'Qualification stopped' }
+$file = Read-Host 'Recorded JSONL filename'
+& $ep -m tools.embedding_record $file
+```
+
+The recorder writes UTF-8 JSON Lines under ignored `artifacts/embedding-020b1/runs/`. It retains the commit, profile, model revision, input policy, CPU and workload settings, resource observations and per-trial aggregates. It stores no input text, token IDs, individual model outputs or vectors. A handled worker failure emits `stopped`. A hard interruption can leave no terminal event. Both leave a private `.partial` file. Publication as `.jsonl` requires a zero qualification status, a closed stream and successful validation.
+
+The checker requires the matching configuration, admission, loading, first query, ordered trials, parity and a final `complete` with no trailing events. It checks call, record and token counts, recalculates rates and CPU equivalents from unrounded seconds and returns totals, medians and throughput ranges. Expect three query trials with 300 calls and 3,600 tokens plus the 48 document trials and document totals above. Percentile medians use each trial's stored percentiles. Individual latency samples are unavailable for recomputing within-trial percentiles. This is a consistency check on a trusted local record, without an authenticity guarantee.
 
 ## Next budgets for review only
 

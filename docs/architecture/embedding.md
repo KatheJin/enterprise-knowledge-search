@@ -11,6 +11,7 @@ Task 020B-1 is a local CPU experiment on generated text. It adds no retrieval en
 | [CPU adapter](../../eks/bge_cpu.py) | Check package pins and the graph signature. Own tokenization, query and passage rules, padding, CLS selection and validation. |
 | [NumPy reference](../../eks/embedding.py) | Compute small, exact cosine comparisons on synthetic arrays in float64, independently of the native model or any database. |
 | [Windows driver](../../tools/embedding_check.py) | Admit one offline worker, enforce resource checks between calls, exercise real inputs and emit aggregate measurements only. |
+| [Local record checker](../../tools/embedding_record.py) | Optionally record a clean revision and trial aggregates. Validate the ordered protocol and recalculate the tables without loading a model. |
 
 The profile is specific to an adapter. A future multilingual encoder can supply its own tokenizer, prefix pair, pooling function, precision, limits and dimensions. A change to any encoding rule, artifact, tokenizer or runtime requires a distinct recipe and a new validation record. Never mix representations across recipes or use an embedding as document identity. Keep the canonical Unicode string and unknown language metadata unchanged.
 
@@ -22,6 +23,12 @@ Use the [BAAI release](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec
 2. Count all tokens after special token processing, including the instruction, CLS and SEP. Keep at most 512 tokens, preserving the terminal SEP on right truncation. Right pad to the longest row. Reject batches exceeding 2,048 padded positions even if they fit the row limit. Default to four rows, allow 1–16. For example, only four 512-token rows fit.
 3. Supply int64 input IDs, attention masks and zero token type IDs. Read FP32 `last_hidden_state` at token zero, dimension 384. Reject shape, type, zero magnitude or nonfinite vector errors. Scale by maximum magnitude before the L2 norm in float64 to avoid overflow. Return unit FP32 vectors. Invalid input fails the entire call. The encoder does not persist results.
 4. One caller owns one CPU session. Follow [ONNX Runtime thread controls](https://onnxruntime.ai/docs/performance/tune-performance/threading.html) with sequential execution, at most two intra-op threads, one inter-op thread, no intra-op spinning and no CPU memory arena. The driver disables tokenizer parallelism and limits BLAS, OpenMP and Rayon to one thread. It disables ORT telemetry and blocks Python socket connection, lookup and send events. This checks local operation without an OS firewall guarantee.
+
+### Input admission and resource checks after review
+
+The `retained-body-v1` input policy requires at least one user token after tokenization and truncation. The pinned tokenizer can remove control characters, zero-width characters and combining marks even when Python considers the string nonblank. Encode the space-terminated instruction once per provider without special tokens. For every query, keep the original combined encoding, verify its instruction prefix after CLS and check the remaining positions before SEP. Ignore CLS, SEP and padding as content. Documents have no instruction. The instruction uses eight positions, leaving 502 user tokens in a query and 510 in a document. Accepted inputs retain the v1 encoding recipe. The policy affects admission only and never rewrites stored Unicode.
+
+The Windows worker requires 2,048 MiB available plus the full 448 MiB cushion independently before provider import and again before model loading. Both admission readings come from successful checks. A reduced cushion can recover during the bounded wait. A sampled reserve breach or a sampler exception permanently stops that worker at the next safe boundary, even if memory subsequently recovers. The driver checks the latch again after reporting admission and joins the sampler before completion. Sampling cannot reserve memory atomically, detect every transient or interrupt a native operation already in flight. Keep the [existing resource limits](../reports/embedding-cpu.md#protocol).
 
 ### Mathematical reference
 

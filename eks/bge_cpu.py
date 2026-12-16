@@ -8,11 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
-from eks.bge_assets import BGE, MODEL_DIR
+from eks.bge_assets import BGE, CPU_PROFILE, MODEL_DIR
 from eks.embedding import EmbeddingError, EmbeddingProfile, Encoding, normalized
 
 PROFILE = EmbeddingProfile(
-    name="bge-small-en-v1.5-onnx-cpu-v1",
+    name=CPU_PROFILE,
     model=BGE.repository,
     revision=BGE.revision,
     dimensions=384,
@@ -116,6 +116,16 @@ class BgeCpu:
             or len({self.cls, self.sep, self.pad}) != 3
         ):
             raise EmbeddingError("Unsupported model signature")
+        # The pinned instruction ends in a space. Its wordpieces form a stable
+        # prefix of the single, unchanged encoding of instruction + user text.
+        try:
+            self.instruction = tokenizer.encode(
+                self.profile.query_prefix, add_special_tokens=False
+            ).ids
+        except Exception:
+            raise EmbeddingError("Cannot tokenize instruction") from None
+        if not self.instruction or len(self.instruction) + 2 >= self.profile.max_tokens:
+            raise EmbeddingError("Invalid instruction length")
 
     def encode_query(self, text: str) -> Encoding:
         return self._batch((text,), self.profile.query_prefix)[0]
@@ -132,6 +142,8 @@ class BgeCpu:
             raise EmbeddingError("Empty or oversized batch")
         rows = []
         original = []
+        instruction = self.instruction if prefix else []
+        body_start = 1 + len(instruction)
         for text in texts:
             if not isinstance(text, str) or len(text) > 65536 or not text.strip():
                 raise EmbeddingError("Expected nonblank text up to 64 KiB")
@@ -141,11 +153,21 @@ class BgeCpu:
                 ids = self.tokenizer.encode(prefix + text, add_special_tokens=True).ids
             except Exception:
                 raise EmbeddingError("Cannot tokenize input within 64 KiB") from None
-            if len(ids) < 3 or ids[0] != self.cls or ids[-1] != self.sep:
+            if (
+                len(ids) <= body_start + 1
+                or ids[0] != self.cls
+                or ids[-1] != self.sep
+                or ids[1:body_start] != instruction
+            ):
                 raise EmbeddingError("Invalid token sequence")
             original.append(len(ids))
             if len(ids) > self.profile.max_tokens:
                 ids = [*ids[: self.profile.max_tokens - 1], self.sep]
+            if not any(
+                ids[i] not in (self.cls, self.sep, self.pad)
+                for i in range(body_start, len(ids) - 1)
+            ):
+                raise EmbeddingError("No retained content tokens")
             rows.append(ids)
         width = max(map(len, rows))
         if width * len(rows) > self.limits.token_budget:

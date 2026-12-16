@@ -28,14 +28,19 @@ from eks.embedding import (
 
 
 class Tokenizer:
+    calls = 0
+
     def token_to_id(self, name):
         return {"[PAD]": 0, "[CLS]": 1, "[SEP]": 2}[name]
 
     def encode(self, text, *, add_special_tokens):
+        self.calls += 1
         self.text = text
-        return SimpleNamespace(
-            ids=[1] + [3] * len(text.split()) + [2] if add_special_tokens else []
-        )
+        # Simulate the pinned normalizer deleting characters and separating punctuation.
+        cleaned = text.translate(dict.fromkeys(map(ord, "\u200b\u0301\0\ufeff\1")))
+        pieces = cleaned.replace(":", " : ").split()
+        ids = [self.token_to_id(p) if p in ("[CLS]", "[SEP]") else 3 + len(p) for p in pieces]
+        return SimpleNamespace(ids=[1, *ids, 2] if add_special_tokens else ids)
 
 
 class Session:
@@ -89,6 +94,44 @@ class ProviderTests(unittest.TestCase):
             )
             self.encoder.encode_documents([s])
             self.assertEqual(self.tok.text, s)
+
+    def test_no_content_after_tokenization(self):
+        with patch.object(self.session, "run") as inference:
+            for s in ("\u200b", "\u0301", "\0", "\ufeff", "\1", "[CLS] [SEP]"):
+                with self.assertRaises(EmbeddingError):
+                    self.encoder.encode_query(s)
+                with self.assertRaises(EmbeddingError):
+                    self.encoder.encode_documents(["valid", s])
+            inference.assert_not_called()
+
+    def test_one_pass_matches_original_encoding(self):
+        for s in ("green hills", "文档", "小さな森", "café 混合 🚲", "\u200btree\0\ufeff"):
+            for query in (True, False):
+                text = (PROFILE.query_prefix if query else "") + s
+                ids = Tokenizer().encode(text, add_special_tokens=True).ids
+                calls = self.tok.calls
+                result = (
+                    self.encoder.encode_query(s) if query else self.encoder.encode_documents([s])[0]
+                )
+                self.assertEqual(self.tok.calls, calls + 1)
+                self.assertEqual(result.used_tokens, len(ids))
+                self.assertTrue(np.array_equal(self.session.feed["input_ids"], [ids]))
+                self.assertTrue((self.session.feed["attention_mask"] == 1).all())
+                self.assertTrue(np.allclose(result.vector[:2], [0.6, 0.8]))
+
+    def test_query_and_document_content_limits(self):
+        for query, limit in ((True, 502), (False, 510)):
+            for extra in (0, 1):
+                s = "tree " * (limit + extra)
+                result = (
+                    self.encoder.encode_query(s) if query else self.encoder.encode_documents([s])[0]
+                )
+                self.assertEqual((result.original_tokens, result.used_tokens), (512 + extra, 512))
+                self.assertEqual(result.truncated, bool(extra))
+                original = (PROFILE.query_prefix if query else "") + s
+                ids = Tokenizer().encode(original, add_special_tokens=True).ids
+                self.assertTrue(np.array_equal(self.session.feed["input_ids"], [[*ids[:511], 2]]))
+                self.assertTrue((self.session.feed["attention_mask"] == 1).all())
 
     def test_repeats_and_batch_limits(self):
         expected = self.encoder.encode_documents(["synthetic"])[0]

@@ -74,3 +74,4 @@ BGE = Manifest(
     ),
 )
 MODEL_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "embedding-020b1" / BGE.revision
+CPU_PROFILE = "bge-small-en-v1.5-onnx-cpu-v1"
