@@ -19,6 +19,8 @@ Refresh reloads grants and coverage. Changing corpus discards the results, pagin
 
 ## Working with local documents
 
+Use **Method** to select **Full text** or **BM25**. A library opens in full-text mode. BM25 is disabled until a current projection is available to the reader. Switching preserves the query, clears old hits and resets pagination. Scores are method-specific. Refresh after a publication or access change. The coverage and epoch in the corpus summary refer to FTS. See [independent publication commands](reports/scifact-bm25.md#reproduce-on-windows).
+
 Follow the [knowledge base workflow](knowledge-base.md) for explicit operator startup, signing, uploads and publication. The ordinary reader can open extracted text, select a PDF page and download the matching original through an authenticated request. PDF selection counts Unicode code points in the stored body. React escapes all document text. No input markup is mounted. A temporary blob URL is revoked after the download begins.
 
 ## Task 001H verification
