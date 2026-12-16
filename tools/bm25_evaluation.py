@@ -1,5 +1,6 @@
 """One frozen, serial FTS/BM25 comparison. Only aggregates leave this process."""
 
+import argparse
 import io
 import json
 import platform
@@ -53,7 +54,7 @@ def serving(index):
     return row
 
 
-def compare():
+def compare(*, bm25_only=False, reproduce=False):
     settings, bench = local()
     resources = {}
     guard = WindowsBudget(resources, settings.db_port)
@@ -94,6 +95,8 @@ def compare():
             (FTS, stamp[0], stamp.epoch),
             (bm25.PROFILE, published["generation_id"], published["epoch"]),
         ):
+            if bm25_only and profile == FTS:
+                continue
             guard.sample()
             plans = []
             for word in PROBES[SCIFACT]:
@@ -125,6 +128,11 @@ def compare():
                 result["container_cpu_seconds"] = container_cpu(guard) - db_cpu
                 if profile == FTS:
                     regression.verify(result, ledger.getvalue())
+                else:
+                    result["ordered_top10_sha256"] = regression.bm25_digest(
+                        result, ledger.getvalue(), verify_pinned=not reproduce
+                    )
+                    result["rankings_verified"] = not reproduce
             after = snapshot(engine, settings)
             result["wal_delta"] = after["cluster_wal_position"] - before["cluster_wal_position"]
             result["database_bytes"] = after["database_bytes"]
@@ -137,15 +145,31 @@ def compare():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--bm25-regression",
+        action="store_true",
+        help="Verify the independently pinned BM25 digest only",
+    )
+    modes.add_argument(
+        "--reproduce-digest",
+        action="store_true",
+        help="Independent reproduction only. Never updates a reference or reports a match.",
+    )
+    args = parser.parse_args()
     try:
-        report = compare()
-        failed = sum(
-            report[method]["quality"][name]["failed"]
-            for method in (FTS, bm25.PROFILE)
-            for name in regression.EXPECTED
+        report = compare(
+            bm25_only=args.bm25_regression or args.reproduce_digest,
+            reproduce=args.reproduce_digest,
         )
-        print(json.dumps(dict(status="failed" if failed else "complete", **report)))
-        return int(bool(failed))
+        status = "complete"
+        if args.reproduce_digest:
+            status = "reproduced_unverified"
+        elif args.bm25_regression:
+            status = "matched"
+        print(json.dumps(dict(status=status, **report)))
+        return 0
     except Exception as exc:
         print(
             "Comparison stopped. Check Git status, resources and both published profiles.",

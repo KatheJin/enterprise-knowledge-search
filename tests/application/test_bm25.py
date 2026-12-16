@@ -1,3 +1,5 @@
+import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from math import log
@@ -61,9 +63,7 @@ def live_bm(project_db, space, writer):
 
 
 @dbtest
-def test_scoped_cost_probe(live_bm, space, auth, manager):
-    import json
-
+def test_scoped_cost_probe(live_bm, space, manager):
     pub = bm25_cost.publication(live_bm)
     report = bm25_cost.measure_one(live_bm, space.reader, pub, "pine")
     summary = {k: bm25_cost.aggregate([p]) for k, p in report.items()}
@@ -85,6 +85,27 @@ def test_scoped_cost_probe(live_bm, space, auth, manager):
     )
     with pytest.raises(RuntimeError):
         bm25_cost.measure_one(live_bm, space.reader, pub, "pine")
+
+
+@dbtest
+def test_synthetic_cost_series(live_bm, space, auth, capsys):
+    report = bm25_cost.measure(
+        SearchService(auth),
+        live_bm,
+        space.reader,
+        ("pine", "cedar", "birch"),
+        3,
+        lambda: None,
+    )
+    assert report["samples"] == 21
+    for name in ("function", "body", "rank"):
+        times = report[name]["execution_ms"]
+        assert 0 <= times["p50"] <= times["p95"]
+    assert report["service_ms"]["p50"] <= report["service_ms"]["p95"]
+    # Only synthetic aggregates, never real plan trees, terms, UUIDs or query rows.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        with capsys.disabled():
+            print("Synthetic BM25 costs", json.dumps(report))
 
 
 @dbtest
