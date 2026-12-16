@@ -1,12 +1,14 @@
 # Enterprise Knowledge Search Platform
 
-**Phase 1.5 · Document processing and local knowledge bases**
+**Task 020A · Full-text search and BM25 on PostgreSQL · Draft for review**
 
 Search authorized documents in a local React workspace, through the REST API or from the command line. PostgreSQL checks live access and document versions for each page. The [Windows qualification](docs/reports/static-mvp.md) covers 5,372 documents and reproduces 807 frozen SciFact rankings.
 
 Create a private knowledge base, import local files, publish a search index and open matching pages. The [Phase 1.5 qualification](docs/reports/local-knowledge.md) covers seven formats, original bytes, authorization and benchmark integrity.
 
-![Search results from the generated Orchard Atlas files](docs/screenshots/orchard.png)
+Choose **Full text** (default) or **BM25** for a corpus with a current BM25 publication. In the [Windows comparison](docs/reports/scifact-bm25.md), BM25 reached validation Recall@10 of **0.751423** against **0.588313** for FTS. The 807 frozen FTS rankings matched exactly. All 300 Test queries remain held out. The [review follow-up](docs/reports/bm25-qualification.md) records the independent BM25 reference and separates coverage checks, ranking and service latency.
+
+![BM25 results from generated Orchard Atlas files](docs/screenshots/orchard-bm25.png)
 
 [Sign-in screen](docs/screenshots/signin.png) · [Mobile view](docs/screenshots/mobile.png) · [Web client guide](docs/web-client.md) · [API contract](docs/local-api.md)
 
@@ -18,10 +20,11 @@ On the qualified Windows checkout, use the existing virtual environment, local c
 
 ```powershell
 $python = '.\.venv\Scripts\python.exe'
+& $python -m eks --status --library
 & $python -m tools.workbench serve
 ```
 
-Open `http://127.0.0.1:8001/` after your own server starts. Use the configured port if different. Enter the private web key from `.eks-bindings/web_login`. Choose **Manage files** and unlock with the separate key in `.eks-bindings/web_operator`. Create or select a knowledge base, import files and review errors before **Build and publish**. Try a keyword and open a result. Keep keys out of command lines and logs. Stop the server with Ctrl+C. For reader-only startup use `python -m eks --library`.
+The [status check](docs/development.md#startup-feedback) starts no listener. Wait for **Ready at** after the HTTP probe succeeds. Open `http://127.0.0.1:8001/` after your own server starts. Use the configured port if different. Enter the private web key from `.eks-bindings/web_login`. Choose **Manage files** and unlock with the separate key in `.eks-bindings/web_operator`. Create or select a knowledge base, import files and review errors before **Build and publish**. Try a keyword and open a result. Keep keys out of command lines and logs. Stop the server with Ctrl+C. For reader-only startup use `python -m eks --library`.
 
 For a fresh personal library, complete [Python and PostgreSQL setup](docs/development.md) through the latest migration. No dataset is required. Install the npm lock with Node 22 or later, build and pair each key once. Rebuild after frontend updates. To qualify the optional benchmarks separately, see [static ingestion](docs/static-ingestion.md) and [first index publication](docs/architecture/lexical-retrieval.md#first-build-or-intentional-rebuild). Never repeat provisioning on an already qualified corpus.
 
@@ -43,6 +46,8 @@ flowchart LR
   Store --- Originals[Original bytes bound to versions and observations]
   Store --> Build[Snapshot and index operator]
   Build --> Index[(Active FTS generation)]
+  Build --> Snapshot[Published immutable snapshot]
+  Snapshot --> BM25[(Independent BM25 generation)]
   React[React and TypeScript] --> API[FastAPI loopback and web login]
   API -->|Signed command over a private pipe| Operator[Optional local companion]
   Operator -->|Import-only binding| Intake
@@ -54,6 +59,7 @@ flowchart LR
   Services --> Auth[Live authorization]
   Auth --> Store
   Services --> Index
+  Services --> BM25
   Services --> Store
 ```
 
@@ -62,6 +68,7 @@ flowchart LR
 - One trusted local reader profile uses short-lived sessions. Production authentication, remote hosting and multi-user administration remain open.
 - The two fixed benchmark adapters accept up to 64 MiB per input. Personal files have a 4 MiB limit each and 32 MiB per selection. PDF requires extractable text. No OCR, formula execution, folder watching or automatic deletion.
 - English document-level FTS uses `ts_rank`. The [GIN investigation](docs/reports/gin-plans.md) found a scan under the current security predicate. No large-scale latency claim follows from this sample.
+- BM25 accepts up to 10,000 documents, 200,000 terms and two million postings per generation. Changes to membership or current versions require fresh BM25 publication. Compare scores only within a single query and method.
 - Index operations are explicit. Retained generations consume storage. A stale generation can temporarily omit changed documents. Rollback cannot restore access.
 - No chat, generated answers or model service runs here.
 
@@ -112,9 +119,23 @@ python -m tools.dataset_audit --data-dir ../enterprise-knowledge-search-data --o
 
 Open `dataset-audit.md` or consume `dataset-audit.json` in that directory. An exit code of 1 indicates failed checks. A passing audit establishes integrity within the documented checks. It says nothing about search quality.
 
-## Planned platform
+## Select a retrieval profile
 
-BM25 experiments, vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate [acceptance gates](PLANS.md). Future evaluation retains the full 511,962-document EnterpriseRAG-Bench goal.
+The CLI, REST API and browser share [the BM25 retrieval profile](docs/architecture/bm25.md), live reader authorization and cursor checks. Existing installations should stay on the qualified main branch until review. This branch requires forward revision `0008_bm25`.
+
+Use an existing current snapshot. Set `$corpus` to a verified local corpus UUID, `scifact` or `confluence`. Inspect status before building and keep identifiers and hit output private. The two benchmark profiles were already published on the qualification machine.
+
+```powershell
+& $python -m tools.corpora list
+$corpus = 'scifact'
+& $python -m tools.bm25 $corpus status
+# First publication only, after verifying scope and resources
+# & $python -m tools.bm25 $corpus build
+& $python -m tools.search $corpus --profile bm25-en-v1
+& $python -m tools.search $corpus --profile fts-en-or-v1
+```
+
+For a changed library publish FTS first, then deliberately request `tools.bm25 $corpus build --new-generation` with the same interpreter. The [comparison and reproduction guide](docs/reports/scifact-bm25.md) covers independent measurements and startup checks. Vector retrieval, incremental updates, fine-grained permissions, RAG, MCP and scale tests have separate [acceptance gates](PLANS.md). Future evaluation retains the full 511,962-document EnterpriseRAG-Bench goal.
 
 The [language-agnostic design](docs/architecture/overview.md#language-agnostic-architecture) calls for preserving original Unicode and allowing unknown document language. Phase 2B will compare English-specific and multilingual retrieval, including Chinese and Japanese queries over English documents, after establishing an English baseline.
 

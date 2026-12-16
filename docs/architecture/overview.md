@@ -32,7 +32,7 @@ Arrows indicate dependencies or data flow. The authorization service also gates 
 | --- | --- | --- |
 | Source | A connector streams typed upserts or explicit deletes with a source instance, external ID, provenance and cursor. It owns authentication to the upstream source, parsing and retry semantics. | Static export, BEIR JSONL, later remote APIs |
 | Dataset | A release pins inputs and optional judgments. Import maps source records into the [canonical model](data-model.md). Evaluation resolves external IDs separately. | Release, corpus composition, train and test labels |
-| Storage engine | Repository, generation writer and retriever interfaces carry scoped identifiers, filters, version references and result scores. Transactions and backend capabilities are explicit. | PostgreSQL FTS, a later BM25 implementation or pgvector |
+| Storage engine | Repository, generation writer and retriever interfaces carry scoped identifiers, filters, version references and result scores. Transactions and backend capabilities are explicit. | PostgreSQL FTS and [BM25](bm25.md), potentially pgvector later |
 
 The [static operator CLI](../static-ingestion.md) verifies pinned inputs, streams canonical events through the same transaction path for both formats and checks each live read. The current connectors offer upserts only. They have no database handles. The synchronous loop keeps committed events on failure and retries from the beginning. The search service runs synchronously. A background queue remains planned.
 
@@ -75,7 +75,7 @@ The first experiments use English queries and documents. [Phase 2B](../../PLANS.
 | --- | --- |
 | Keyword | Deterministic exact-term or phrase matching for diagnostics. Record tokenizer, language, case and field rules. |
 | PostgreSQL FTS | Version the text search configuration, title/body weighting, `tsvector` generation, query parser and ranking function. [PostgreSQL ranking](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-RANKING) offers `ts_rank` and cover-density `ts_rank_cd`. Neither implements BM25. |
-| BM25 | Implement or adopt a separately verified scorer. Pin analyzer, document frequency statistics, average length, IDF variant, k1 and b per corpus generation. Check a hand-computed fixture. |
+| BM25 | The [fixed scorer](bm25.md) pins the analyzer, document frequency statistics, average length, IDF variant, k1 and b per corpus generation. Manual calculations, live authorization and comparisons are covered by [Task 020A](../reports/scifact-bm25.md). |
 | Vector | Pin embedding model revision, tokenizer, chunking, dimensions, normalization and distance. Establish exact search before measuring approximate-index recall and costs. |
 | Hybrid | Start with reciprocal rank fusion over document ranks. Record candidate depths, rank constant and weights. Raw scores from different methods have different scales. |
 | Reranking | Score authorized query–passage pairs within a bounded top set. Compare document quality, evidence quality and tail latency with the same candidate pool. |

@@ -16,7 +16,7 @@ from eks.authorization import AccessDenied, AuthorizationService, bind_identity
 from eks.benchmark import NAMESPACES, READERS, release_digest
 from eks.database import build_engine, check_ready
 from eks.indexing import RECIPE, IndexOperator, logical_digest
-from eks.search import InvalidPage, Request, SearchService
+from eks.search import FTS, InvalidPage, Request, SearchService
 from eks.settings import ROOT
 from eks.static_sources import records, verified_inputs
 from tools.dataset_audit import MANIFEST, SCIFACT, SLICE, read_manifest
@@ -154,7 +154,7 @@ def load_labels(payload):
         return queries, judgments("train"), judgments("test")
 
 
-def evaluate(search, src, reader, payload, generation, budget, private):
+def evaluate(search, src, reader, payload, generation, budget, private, *, profile=FTS):
     queries, train, test = load_labels(payload)
     groups, fingerprint = split(queries, train, test)
     require(len(train) == 809 and len(test) == 300 and len(groups.get("collision", [])) == 2)
@@ -172,7 +172,7 @@ def evaluate(search, src, reader, payload, generation, budget, private):
             budget()
             start = perf_counter()
             try:
-                page = search.search(reader, Request(src.corpus, queries[key], 10))
+                page = search.search(reader, Request(src.corpus, queries[key], 10, profile=profile))
                 elapsed = perf_counter() - start
                 require(page.generation == generation)
                 ranked = [hit.external_id for hit in page.hits]

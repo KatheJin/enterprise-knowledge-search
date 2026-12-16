@@ -29,6 +29,7 @@
 - Use only generated samples for knowledge base qualification. Never scan a personal directory. Keep [file intake](docs/knowledge-base.md) bounded, respect the original attachment and version checks, and never grant readers write or operator access.
 
 - Run the [workbench protocol](docs/reports/local-knowledge.md) only against generated samples. Keep reader-only startup separate, verify signature replay and never move operator work into the web process. Keep the private benchmark ledger in memory during regression.
+- Preserve the [BM25 recipe](docs/architecture/bm25.md), the default FTS profile and independent serving epochs. Require a current snapshot before publishing BM25. Never substitute profiles on missing statistics or reuse cross-method cursors. Run [paired qualification](docs/reports/scifact-bm25.md) on a clean commit with the original reader and reserve checks. Only generated files may appear in screenshots.
 
 ## Verification from the repository root
 

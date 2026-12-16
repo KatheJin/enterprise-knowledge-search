@@ -10,7 +10,11 @@ from sqlalchemy.pool import NullPool
 
 from eks.settings import Settings
 
-EXPECTED_REVISION = "0007_originals"
+EXPECTED_REVISION = "0008_bm25"
+
+
+class RevisionMismatch(RuntimeError):
+    """The verified project is missing its expected schema revision."""
 
 
 def build_engine(settings: Settings, *, migration: bool = False) -> Engine:
@@ -84,8 +88,6 @@ def verify_target(connection: Connection, settings: Settings, *, migration: bool
 def check_ready(engine: Engine, settings: Settings):
     with transaction(engine) as session:
         verify_target(session.connection(), settings)
-        revision = session.execute(
-            text("SELECT version_num FROM eks_meta.alembic_version")
-        ).scalar_one()
-        if revision != EXPECTED_REVISION:
-            raise RuntimeError("Unexpected schema revision")
+        revisions = session.scalars(text("SELECT version_num FROM eks_meta.alembic_version")).all()
+        if revisions != [EXPECTED_REVISION]:
+            raise RevisionMismatch("Unexpected schema revision")

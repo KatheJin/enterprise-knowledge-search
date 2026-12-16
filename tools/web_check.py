@@ -1,5 +1,6 @@
 """Private Windows HTTP qualification against a short-lived server owned by this run."""
 
+import argparse
 import json
 import socket
 import subprocess
@@ -12,6 +13,8 @@ from time import sleep
 import uvicorn
 
 from eks.api import create_app
+from eks.bm25 import PROFILE
+from eks.search import FTS
 from eks.settings import Settings
 from eks.web import LOGIN, WebProfile
 from tools.ingest_resources import WindowsBudget
@@ -47,7 +50,7 @@ def server(settings, workspace=None):
             require(not thread.is_alive())
 
 
-def check(settings, budget):
+def check(settings, budget, both=False):
     headers = {"Content-Type": "application/json"}
 
     def call(method, path, data=None, status=200):
@@ -67,23 +70,42 @@ def check(settings, budget):
     auth = call("POST", "session", {"password": LOGIN.read_text("ascii")})
     headers["Authorization"] = "Bearer " + auth["token"]
     rows = call("GET", "corpora")
-    for name, archive in CORPORA.items():
+
+    def qualify(name, archive, method):
         count = {"confluence": 189, "scifact": 5183}[name]
         row = next(r for r in rows if r["kind"] == "benchmark" and r["documents"] == count)
         corpus = row["id"]
         require(call("GET", f"corpora/{corpus}/index-status") == row and row["covered"] == count)
         query = PROBES[archive][0]
-        req = dict(corpus=corpus, query=query, top_k=3)
+        require(method in call("GET", f"corpora/{corpus}/profiles"))
+        req = dict(corpus=corpus, query=query, top_k=3, profile=method)
         first = call("POST", "search", req)
+        require(first["profile"] == method and first["cursor"])
         second = call("POST", "search", req | {"cursor": first["cursor"]})
+        require(second["profile"] == method)
         require(len({h["document_id"] for h in first["hits"] + second["hits"]}) == 6)
         doc = first["hits"][0]
         full = call("GET", "documents/" + doc["document_id"] + "?corpus=" + corpus)
         require(full["body"].startswith(doc["excerpt"]) and full["version_id"] == doc["version_id"])
         call("POST", "search", req | {"cursor": "tampered"}, 422)
+        if both:
+            other = FTS if method == PROFILE else PROFILE
+            call("POST", "search", req | dict(profile=other, cursor=first["cursor"]), 422)
         budget()
         output = subprocess.run(
-            [sys.executable, "-X", "utf8", "-m", "tools.search", name, query, "--top-k", "3"],
+            [
+                sys.executable,
+                "-X",
+                "utf8",
+                "-m",
+                "tools.search",
+                name,
+                query,
+                "--top-k",
+                "3",
+                "--profile",
+                method,
+            ],
             capture_output=True,
             timeout=60,
             check=True,
@@ -94,17 +116,28 @@ def check(settings, budget):
             == [{k: v for k, v in h.items() if k != "external_id"} for h in cli["hits"]]
         )
         require(first["cursor"] == cli["cursor"])
-        print(name, count, "covered, two distinct pages, detail, cursor and CLI parity passed")
+        print(
+            name, method, count, "covered, two distinct pages, detail, cursor and CLI parity passed"
+        )
+
+    for name, archive in CORPORA.items():
+        for method in (FTS, PROFILE) if both else (FTS,):
+            qualify(name, archive, method)
     call("DELETE", "session")
     call("GET", "corpora", status=401)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--both", action="store_true", help="Require both published search profiles"
+    )
+    args = parser.parse_args()
     try:
         settings = Settings()
         budget = WindowsBudget({}, settings.db_port)
         with server(settings):
-            check(settings, budget)
+            check(settings, budget, args.both)
         return 0
     except Exception as exc:
         print("HTTP qualification failed", type(exc).__name__)

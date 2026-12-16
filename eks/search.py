@@ -12,7 +12,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from eks import bm25
 from eks.authorization import AccessDenied, AuthorizationService, Identity
+from eks.indexing import RECIPE
+
+FTS = "fts-en-or-v1"
+PROFILES = {FTS: RECIPE, bm25.PROFILE: bm25.PROFILE}
 
 
 class InvalidPage(ValueError):
@@ -26,6 +31,7 @@ class Request:
     top_k: int = 10
     language: str | None = None
     source: UUID | None = None
+    profile: str = FTS
 
 
 @dataclass(frozen=True)
@@ -69,6 +75,26 @@ class PostgresFTS:
         )
 
 
+class PostgresBM25:
+    def retrieve(self, session: Session, request: Request, after: tuple) -> dict:
+        score, tie, doc = after
+        return session.scalar(
+            text("""
+            SELECT bm25.search(CAST(:terms AS text[]),:amount,:lang,:src,
+                               CAST(:score AS double precision),:tie,:doc)
+        """),
+            dict(
+                terms=sorted(set(bm25.tokens(request.query))),
+                amount=request.top_k,
+                lang=request.language,
+                src=request.source,
+                score=score,
+                tie=tie,
+                doc=UUID(doc) if doc else None,
+            ),
+        )
+
+
 def signing_key(actor, request):
     scope = [
         str(actor.tenant_id),
@@ -78,6 +104,8 @@ def signing_key(actor, request):
         request.top_k,
         request.language,
         str(request.source),
+        request.profile,
+        PROFILES[request.profile],
     ]
     return hmac.digest(
         actor.binding.get_secret_value().encode(),
@@ -102,11 +130,16 @@ def unpack(token, key):
 class SearchService:
     def __init__(self, auth: AuthorizationService, backend: RetrievalBackend | None = None):
         self.auth = auth
-        self.backend = backend or PostgresFTS()
+        self.backends: dict[str, RetrievalBackend] = {
+            FTS: backend or PostgresFTS(),
+            bm25.PROFILE: PostgresBM25(),
+        }
 
     def search(self, actor: Identity, request: Request, cursor: str | None = None) -> Page:
         if (
             not isinstance(request.query, str)
+            or not isinstance(request.profile, str)
+            or request.profile not in self.backends
             or len(request.query) > 2048
             or "\0" in request.query
             or type(request.top_k) is not int
@@ -128,7 +161,7 @@ class SearchService:
                 state, after = (
                     unpack(cursor, key) if cursor is not None else (None, (None, None, None))
                 )
-                data = self.backend.retrieve(session, request, after)
+                data = self.backends[request.profile].retrieve(session, request, after)
                 stamp = [data["generation"], data["epoch"], data["policy"]]
                 if state is not None and state != stamp:
                     raise InvalidPage("Restart search")

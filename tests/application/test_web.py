@@ -5,8 +5,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from eks.api import create_app
+from eks.bm25 import PROFILE
+from eks.bm25_index import BM25Index
 from eks.indexing import IndexOperator
 from eks.library import Assignment
+from eks.search import FTS
 from eks.web import WebProfile, digest
 
 pytestmark = pytest.mark.postgres
@@ -138,6 +141,51 @@ def test_session_rate_limit(client):
     for _ in range(10):
         assert client.post("/api/v1/session", json={"password": "wrong"}).status_code == 401
     assert client.post("/api/v1/session", json={"password": "wrong"}).status_code == 429
+
+
+def test_profile_discovery_authorization_and_cursor_isolation(
+    client, project_db, space, manager, writer
+):
+    url = "/api/v1/search"
+    profiles = f"/api/v1/corpora/{space.corpus}/profiles"
+    query = dict(corpus=str(space.corpus), query="fox", top_k=1)
+    bm = query | dict(profile=PROFILE)
+    assert client.get(profiles).status_code == 401
+    assert client.post(url, json=bm).status_code == 401
+    login(client)
+    assert client.get(profiles).json() == [FTS]
+    assert client.post(url, json=bm).status_code == 403
+    op = BM25Index(project_db, space.tenant, space.corpus)
+    build = op.capture()
+    op.build(build.generation)
+    op.switch(build.generation, build.epoch)
+    assert client.get(profiles).json() == [FTS, PROFILE]
+    assert client.get(f"/api/v1/corpora/{uuid4()}/profiles").status_code == 403
+    assert client.post(url, json=bm | dict(corpus=str(space.other))).status_code == 403
+    for bad in (None, False, "unregistered", ["sensitive-canary"]):
+        rejected = client.post(url, json=query | dict(profile=bad))
+        assert rejected.status_code == 422 and "sensitive-canary" not in rejected.text
+    default = client.post(url, json=query).json()
+    assert (
+        default["profile"] == FTS
+        and default == client.post(url, json=query | dict(profile=FTS)).json()
+    )
+    first = client.post(url, json=bm).json()
+    assert first["profile"] == PROFILE and first["cursor"] and default["cursor"]
+    assert "external_id" not in first["hits"][0]
+    next_request = bm | dict(cursor=first["cursor"])
+    assert client.post(url, json=next_request).json()["hits"] != first["hits"]
+    for req, token in ((bm, default["cursor"]), (query, first["cursor"]), (bm, "tampered")):
+        assert client.post(url, json=req | dict(cursor=token)).status_code == 422
+    assert client.post(url, json=bm | dict(language="zh")).json()["hits"] == []
+    writer.ingest(space.writer, space.corpus, space.item(external_id="added", body="more fox"))
+    assert client.get(profiles).json() == [FTS]
+    assert client.post(url, json=bm).status_code == 403
+    manager.set_grant(
+        space.manager, space.corpus, space.reader.principal_id, read=False, write=False
+    )
+    assert client.get(profiles).status_code == 403
+    assert client.post(url, json=next_request).status_code == 403
 
 
 def test_client_assets_do_not_include_private_paths(client):

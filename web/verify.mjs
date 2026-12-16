@@ -7,10 +7,16 @@ let browser
 let stage = "startup"
 try {
   const input = await Array.fromAsync(process.stdin)
-  const { password, port } = JSON.parse(Buffer.concat(input))
+  const { password, port, both } = JSON.parse(Buffer.concat(input))
   const origin = "http://127.0.0.1:" + Number(port)
-  browser = await chromium.launch({ channel: "chrome", headless: true, chromiumSandbox: true })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  browser = await chromium.launch({
+    channel: "chrome",
+    headless: true,
+    chromiumSandbox: true,
+  })
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  })
   page.setDefaultTimeout(8000)
   const issues = []
   page.on("pageerror", () => issues.push("error"))
@@ -40,6 +46,7 @@ try {
   await button("Sign in").click()
   const corpora = ["Enterprise Confluence Sample", "BEIR SciFact"]
   const box = page.getByRole("searchbox")
+  const method = page.getByLabel("Method", { exact: true })
   for (const [index, name] of corpora.entries()) {
     stage = "select " + index
     await button(new RegExp(name)).click()
@@ -52,10 +59,13 @@ try {
       assert.equal(await box.inputValue(), "")
       await page.screenshot({ path: shots + "/library.png" })
     }
-    stage = "search " + index
+    stage = "default method " + index
+    assert.equal(await method.inputValue(), "fts-en-or-v1")
+    stage = "search controls " + index
     await page.getByLabel("Per page").selectOption("5")
     await box.fill(index ? "protein" : "project")
     await box.press("Enter")
+    stage = "first results " + index
     const hits = page.locator(".hit")
     await visible(hits.nth(4))
     assert.ok(await hits.first().locator(".score").isVisible())
@@ -71,6 +81,33 @@ try {
     stage = "previous " + index
     await button("Previous").click()
     await visible(page.getByText(/^Page 1 ·/))
+    if (both) {
+      stage = "BM25 switch " + index
+      await method.selectOption("bm25-en-v1")
+      assert.equal(await hits.count(), 0)
+      assert.equal(await box.inputValue(), index ? "protein" : "project")
+      const response = page.waitForResponse((r) => r.url() === origin + "/api/v1/search")
+      await box.press("Enter")
+      const ranked = await (await response).json()
+      assert.equal(ranked.profile, "bm25-en-v1")
+      await visible(hits.nth(4))
+      assert.equal(
+        await hits.first().locator(".score").innerText(),
+        "Score " + ranked.hits[0].score.toPrecision(4),
+      )
+      await visible(page.getByRole("heading", { name: "BM25 results" }))
+      await hits.first().click()
+      await visible(page.locator("dialog article"))
+      await button("Close document").click()
+      await button("Next").click()
+      await visible(page.getByText(/^Page 2 ·/))
+      await method.selectOption("fts-en-or-v1")
+      assert.equal(await hits.count(), 0)
+      await box.press("Enter")
+      await visible(page.getByText(/^Page 1 ·/))
+      await visible(page.getByRole("heading", { name: "Full-text results" }))
+      console.log(name, "BM25 score, document, paging and reset to FTS passed")
+    }
     stage = "empty " + index
     await box.fill("qqqsyntheticabsent")
     await box.press("Enter")
@@ -89,6 +126,12 @@ try {
   await button("Protein").click()
   await visible(page.locator(".hit").first())
   await layout()
+  if (both) {
+    await method.selectOption("bm25-en-v1")
+    await box.press("Enter")
+    await visible(page.getByRole("heading", { name: "BM25 results" }))
+    await layout()
+  }
   stage = "sign out"
   await button("Sign out").click()
   await visible(key)

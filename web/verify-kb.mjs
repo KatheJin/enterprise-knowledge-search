@@ -12,8 +12,14 @@ try {
   const label = "Orchard Atlas"
   const origin = "http://127.0.0.1:" + Number(input.port)
   await mkdir(shots, { recursive: true })
-  browser = await chromium.launch({ channel: "chrome", headless: true, chromiumSandbox: true })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+  browser = await chromium.launch({
+    channel: "chrome",
+    headless: true,
+    chromiumSandbox: true,
+  })
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+  })
   page.setDefaultTimeout(12000)
   const issues = []
   page.on("pageerror", () => issues.push("page"))
@@ -85,7 +91,11 @@ try {
       mimeType: "application/octet-stream",
       buffer: Buffer.from(f.data, "base64"),
     }))
-    samples.push({ name: "Damaged.pdf", mimeType: "application/pdf", buffer: Buffer.from("bad") })
+    samples.push({
+      name: "Damaged.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("bad"),
+    })
     await page.locator("input[type=file]").setInputFiles(samples)
     stage = "mixed import"
     await button("Import 8 files").click()
@@ -108,18 +118,22 @@ try {
   await visible(page.getByRole("heading", { name: label, exact: true }))
   await visible(page.getByText("100%", { exact: true }))
   const box = page.getByRole("searchbox")
+  if (input.bm25) {
+    await page.getByLabel("Method", { exact: true }).selectOption("bm25-en-v1")
+  }
   await box.fill("orchard")
   await box.press("Enter")
   const hits = page.locator(".hit")
   await visible(hits.nth(6))
   assert.equal(await hits.count(), 7)
+  if (input.bm25) await visible(page.getByRole("heading", { name: "BM25 results" }))
   for (const hit of await hits.all()) {
     const file = files[await hit.locator("small").innerText()]
     assert.ok(file)
     assert.equal(await hit.locator("strong").innerText(), file.title || "Untitled document")
     assert.equal(await hit.locator(".hitText > span").textContent(), file.body)
   }
-  await shot("orchard")
+  await shot(input.bm25 ? "orchard-bm25" : "orchard")
   stage = "PDF page"
   await hits.filter({ hasText: "Field guide.pdf" }).click()
   const article = page.locator("dialog article")
@@ -128,7 +142,7 @@ try {
   await button("Next PDF page").click()
   assert.match(await article.innerText(), /irrigation/)
   assert.doesNotMatch(await article.innerText(), /spring planting/)
-  await shot("page")
+  await shot(input.bm25 ? "page-bm25" : "page")
   stage = "attachment"
   const pending = page.waitForEvent("download")
   await button("Download original").click()

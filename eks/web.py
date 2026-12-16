@@ -17,11 +17,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from eks import bm25
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
 from eks.library import Assignment, Library
 from eks.local_library import BINDINGS, profile
-from eks.search import InvalidPage, SearchService
+from eks.search import FTS, InvalidPage, SearchService
 from eks.search import Request as Search
 from eks.services import DocumentService
 from eks.settings import ROOT, Settings
@@ -94,6 +95,7 @@ class Login(Body):
 class Query(Body):
     corpus: UUID
     query: str = Field(max_length=2048)
+    profile: str = Field(default=FTS, min_length=1, max_length=64)
     top_k: StrictInt = Field(default=10, ge=1, le=50)
     language: str | None = Field(default=None, max_length=64)
     source: UUID | None = None
@@ -196,13 +198,33 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
     def details(corpus: UUID):
         return library().describe(corpus)
 
+    @routes.get("/corpora/{corpus}/profiles")
+    def available_profiles(corpus: UUID):
+        lib = library()
+        assignment = lib.select(corpus)
+        summary = lib.describe(corpus)
+        available = [FTS] if summary.searchable else []
+        if summary.state == "ready":
+            # Check the live serving path with zero terms. A revoked reader, missing
+            # publication or stale statistics must never enable a BM25 selection.
+            try:
+                SearchService(lib.auth).search(
+                    assignment.actor, Search(corpus, "", top_k=1, profile=bm25.PROFILE)
+                )
+            except AccessDenied:
+                pass
+            else:
+                available.append(bm25.PROFILE)
+        return available
+
     @routes.post("/search")
     def search(body: Query):
         lib = library()
         a = lib.select(body.corpus)
-        req = Search(body.corpus, body.query, body.top_k, body.language, body.source)
+        req = Search(body.corpus, body.query, body.top_k, body.language, body.source, body.profile)
         page = SearchService(lib.auth).search(a.actor, req, body.cursor)
         return {
+            "profile": req.profile,
             "hits": [
                 dict(
                     document_id=h.document_id,
