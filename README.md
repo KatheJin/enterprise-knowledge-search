@@ -6,7 +6,7 @@ Search authorized documents in a local React workspace, through the REST API or 
 
 Create a private knowledge base, import local files, publish a search index and open matching pages. The [Phase 1.5 qualification](docs/reports/local-knowledge.md) covers seven formats, original bytes, authorization and benchmark integrity.
 
-Choose **Full text** (default) or **BM25** for a corpus with a current BM25 publication. In the [Windows comparison](docs/reports/scifact-bm25.md), BM25 reached validation Recall@10 of **0.751423** against **0.588313** for FTS. The 807 frozen FTS rankings matched exactly. All 300 Test queries remain held out.
+Choose **Full text** (default) or **BM25** for a corpus with a current BM25 publication. In the [Windows comparison](docs/reports/scifact-bm25.md), BM25 reached validation Recall@10 of **0.751423** against **0.588313** for FTS. The 807 frozen FTS rankings matched exactly. All 300 Test queries remain held out. The [review follow-up](docs/reports/bm25-qualification.md) records the independent BM25 reference and separates coverage checks, ranking and service latency.
 
 ![BM25 results from generated Orchard Atlas files](docs/screenshots/orchard-bm25.png)
 
@@ -24,7 +24,7 @@ $python = '.\.venv\Scripts\python.exe'
 & $python -m tools.workbench serve
 ```
 
-Open `http://127.0.0.1:8001/` after your own server starts. Use the configured port if different. Enter the private web key from `.eks-bindings/web_login`. Choose **Manage files** and unlock with the separate key in `.eks-bindings/web_operator`. Create or select a knowledge base, import files and review errors before **Build and publish**. Try a keyword and open a result. Keep keys out of command lines and logs. Stop the server with Ctrl+C. For reader-only startup use `python -m eks --library`.
+The [status check](docs/development.md#startup-feedback) starts no listener. Wait for **Ready at** after the HTTP probe succeeds. Open `http://127.0.0.1:8001/` after your own server starts. Use the configured port if different. Enter the private web key from `.eks-bindings/web_login`. Choose **Manage files** and unlock with the separate key in `.eks-bindings/web_operator`. Create or select a knowledge base, import files and review errors before **Build and publish**. Try a keyword and open a result. Keep keys out of command lines and logs. Stop the server with Ctrl+C. For reader-only startup use `python -m eks --library`.
 
 For a fresh personal library, complete [Python and PostgreSQL setup](docs/development.md) through the latest migration. No dataset is required. Install the npm lock with Node 22 or later, build and pair each key once. Rebuild after frontend updates. To qualify the optional benchmarks separately, see [static ingestion](docs/static-ingestion.md) and [first index publication](docs/architecture/lexical-retrieval.md#first-build-or-intentional-rebuild). Never repeat provisioning on an already qualified corpus.
 

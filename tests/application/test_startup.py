@@ -80,7 +80,9 @@ def test_no_early_announcement(monkeypatch, capsys, healthy):
     monkeypatch.setattr(uvicorn.Server, "startup", bind)
     monkeypatch.setattr(startup, "probe", ready)
     asyncio.run(server.startup())
-    assert ("Ready at http://127.0.0.1:8765/" in capsys.readouterr().out) == healthy
+    message = capsys.readouterr().out
+    assert ("Ready at http://127.0.0.1:8765/" in message) == healthy
+    assert message.encode("cp932").decode("cp932") == message
     assert server.should_exit != healthy
 
 

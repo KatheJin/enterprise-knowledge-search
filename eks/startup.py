@@ -75,7 +75,7 @@ class LocalServer(uvicorn.Server):
         self.available = await asyncio.to_thread(probe, self.config.port)
         if self.available:
             print(
-                f"Ready at http://127.0.0.1:{self.config.port}/ — press Ctrl+C to stop.", flush=True
+                f"Ready at http://127.0.0.1:{self.config.port}/  Press Ctrl+C to stop.", flush=True
             )
         elif self.library:
             self.should_exit = True
