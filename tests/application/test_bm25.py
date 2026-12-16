@@ -13,6 +13,7 @@ from eks.bm25 import PROFILE, frequencies, tokens, weight
 from eks.bm25_index import BM25Index
 from eks.indexing import IndexOperator, InvalidBuild
 from eks.search import FTS, InvalidPage, Request, SearchService
+from tools import bm25_cost
 
 dbtest = pytest.mark.postgres
 
@@ -57,6 +58,33 @@ def live_bm(project_db, space, writer):
     for i, body in enumerate(["pine pine oak", "pine birch", "cedar"]):
         writer.ingest(space.writer, space.corpus, space.item(external_id=str(i), body=body))
     return publish(project_db, space, space.corpus)
+
+
+@dbtest
+def test_scoped_cost_probe(live_bm, space, auth, manager):
+    import json
+
+    pub = bm25_cost.publication(live_bm)
+    report = bm25_cost.measure_one(live_bm, space.reader, pub, "pine")
+    summary = {k: bm25_cost.aggregate([p]) for k, p in report.items()}
+    assert set(summary) == {"function", "body", "rank"}
+    assert {s["relation"] for s in summary["body"]["scans"]} >= {
+        "member",
+        "document",
+        "corpus_membership",
+    }
+    encoded = json.dumps(summary)
+    for private in ("pine", str(space.tenant), str(space.corpus), "Filter", "Index Cond"):
+        assert private not in encoded
+    with pytest.raises(RuntimeError):
+        bm25_cost.measure_one(live_bm, space.outsider, pub, "pine")
+    with pytest.raises(RuntimeError):
+        bm25_cost.measure_one(live_bm, space.reader, pub | {"epoch": pub["epoch"] + 1}, "pine")
+    manager.set_grant(
+        space.manager, space.corpus, space.reader.principal_id, read=False, write=False
+    )
+    with pytest.raises(RuntimeError):
+        bm25_cost.measure_one(live_bm, space.reader, pub, "pine")
 
 
 @dbtest

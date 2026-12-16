@@ -2,6 +2,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 from eks import __main__ as cli
+from eks import startup
 from eks.database import EXPECTED_REVISION
 from tools import bm25_evaluation as evaluation
 from tools import regression
@@ -50,15 +51,15 @@ def test_status_does_not_bind_or_disclose(monkeypatch, capsys):
         "Settings",
         lambda: Settings(_env_file=None, environment="test", db_port=5433, api_port=8001),
     )
-    monkeypatch.setattr(cli.uvicorn, "run", lambda *a, **k: pytest.fail("status must not bind"))
-    monkeypatch.setattr(cli, "ready", lambda _: None)
+    monkeypatch.setattr(cli, "serve", lambda *a, **k: pytest.fail("status must not bind"))
+    monkeypatch.setattr(startup, "ready", lambda _: None)
     assert cli.main(["--status"]) == 0
     assert EXPECTED_REVISION in capsys.readouterr().out
 
     def offline(_):
         raise SQLAlchemyError("sensitive-canary")
 
-    monkeypatch.setattr(cli, "ready", offline)
+    monkeypatch.setattr(startup, "ready", offline)
     assert cli.main(["--status"]) == 1
     err = capsys.readouterr().err
     assert "PostgreSQL" in err and "sensitive-canary" not in err

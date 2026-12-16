@@ -8,13 +8,13 @@ import multiprocessing
 import os
 import re
 import secrets
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from time import time
 from typing import Annotated, Literal
 from uuid import UUID
 
-import uvicorn
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from eks.api import create_app
@@ -25,6 +25,7 @@ from eks.file_input import FileRejected, LocalFile
 from eks.knowledge import enable, importer, publish
 from eks.local_library import BINDINGS, manage, private_reader
 from eks.settings import Settings
+from eks.startup import StartupError, inspect_app, serve
 from eks.web import WebProfile
 from tools.ingest_resources import ReserveReached, WindowsBudget
 
@@ -133,7 +134,11 @@ def serve_operator(pipe):
         if settings.environment != "development":
             return
         operator_key(BINDINGS)
-        guard = WindowsBudget({}, settings.db_port)
+        try:
+            guard = WindowsBudget({}, settings.db_port)
+        except ReserveReached as exc:
+            print(str(exc) or "Operator resource check failed.", file=sys.stderr)
+            return
         engine = build_engine(settings)
         try:
             op = Operator(AuthorizationService(engine, settings), BINDINGS, guard)
@@ -156,10 +161,10 @@ def serve_operator(pipe):
 
 
 @contextmanager
-def companion(settings):
+def companion(settings, *, verbose=False):
     if settings.environment != "development":
         raise AccessDenied()
-    WindowsBudget({}, settings.db_port)
+    WindowsBudget({}, settings.db_port, verbose=verbose)
     ctx = multiprocessing.get_context("spawn")
     parent, child = ctx.Pipe()
     process = ctx.Process(target=serve_operator, args=(child,))
@@ -172,38 +177,25 @@ def companion(settings):
         process.join()
 
 
-def main():
+def main(argv=None):
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("action", choices=("pair", "serve"))
     try:
         settings = Settings()
-        WebProfile.workstation(settings)
-        if args.parse_args().action == "pair":
+        if args.parse_args(argv).action == "pair":
+            WebProfile.workstation(settings)
             operator_key(BINDINGS, pair=True)
             print("Private web operator credential ready.")
             return 0
         print("Checking local Docker, resource reserves and operator pairing...", flush=True)
-        with companion(settings) as relay:
+        inspect_app(settings, library=True)
+        WebProfile.workstation(settings)
+        operator_key(BINDINGS)
+        with companion(settings, verbose=True) as relay:
             app = create_app(settings, web=WebProfile.workstation(settings, relay))
-            print(
-                f"Starting the local workbench at http://127.0.0.1:{settings.api_port}. "
-                "Press Ctrl+C to stop.",
-                flush=True,
-            )
-            uvicorn.run(
-                app,
-                host="127.0.0.1",
-                port=settings.api_port,
-                access_log=False,
-                proxy_headers=False,
-                log_level="warning",
-                limit_concurrency=16,
-            )
-        return 0
-    except ReserveReached:
-        print(
-            "Workbench stopped. Check the local PostgreSQL container, port and resource reserves."
-        )
+            return serve(app, settings, library=True, limit=16)
+    except (ReserveReached, StartupError) as exc:
+        print(str(exc) or "Check Docker and resource reserves.", file=sys.stderr)
         return 1
     except Exception:
         print(
