@@ -33,6 +33,8 @@
 
 ## Verification from the repository root
 
+Keep [embedding qualification](docs/development.md#isolated-embedding-experiment) separate from the application and database. Use generated text only, the pinned local files and a single guarded CPU worker. Keep models, caches and vectors in ignored local storage. CI uses only the NumPy reference and small substitutes. New model acquisition, a pgvector cluster or any handoff of benchmark data requires separate review.
+
 Use Python 3.12 and the standard library for the audit.
 
 ```powershell

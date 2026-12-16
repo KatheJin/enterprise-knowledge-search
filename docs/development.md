@@ -2,6 +2,29 @@
 
 Use Python 3.12 on Windows AMD64 or Linux x86-64. Run commands from the repository root. The offline dataset audit remains independent. Application tests need no source datasets.
 
+## Isolated embedding experiment
+
+Skip this section for normal application setup. The [CPU experiment](architecture/embedding.md) uses Python 3.12 x64 on Windows, generated inputs and a separate environment. It needs no application credentials, database, web client or source data. The CI job installs only the small [math lock](../requirements-embedding-math.lock) in addition to the application lock. With no NumPy installed, the application environment skips the provider test module. The resource and timing tests remain runnable.
+
+Use an approved offline wheel directory. The [Windows lock](../requirements-embedding-win.lock) includes the math lock. For a new machine, review download scope, licenses, sizes and hashes before acquiring only those 18 binary wheels from PyPI. Use the [pinned BAAI tree](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) and the [manifest](../eks/bge_assets.py) for the seven runtime files. Preserve their paths under `artifacts/embedding-020b1/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/`. Keep all artifacts local. Never clone the whole model repository. The application and qualification command have no download fallback.
+
+Create the experiment environment once, only when absent. Run from the repository root with an existing Python 3.12 application environment and its pip. Retain the project disk reserve and 2 GiB Windows reserve, allowing an extra 192 MiB for setup or 128 MiB for synthetic tests. Check background load before qualification.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+$ep = '.\.venv-embedding\Scripts\python.exe'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONNOUSERSITE = '1'
+if (-not (Test-Path .venv-embedding)) { & $py -m venv --without-pip .venv-embedding }
+& $py -m pip --isolated --python $ep install --only-binary=:all: --no-index --find-links artifacts/embedding-020b1/wheels --no-cache-dir --require-hashes --no-compile --disable-pip-version-check -r requirements-embedding-win.lock
+& $py -m pip --isolated --python $ep check
+& $ep -m unittest discover -s tests/application -p 'test_embedding*.py' -v
+& $ep -c "from eks.bge_assets import BGE, MODEL_DIR; BGE.verify(MODEL_DIR)"
+& $ep -m tools.embedding_check
+```
+
+Stop on any failed step. The last two commands require local files. The driver uses the [stage budgets](reports/embedding-cpu.md), reports aggregate JSON lines and exits nonzero if interrupted by the guard or a failed check. Accept only an exit code of zero with a final `complete` event. Preserve earlier observations as partial and retry after resources recover. No model, vector, per-input result or private path belongs in a commit.
+
 ## Install and verify the lock
 
 Use the existing project environment if available. On a clean checkout create one with `py -3.12 -m venv .venv`. Linux CI uses the selected Python 3.12 interpreter directly.
