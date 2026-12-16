@@ -32,6 +32,7 @@ import {
   type Detail,
   type Session,
   type Page,
+  type Profile,
   type Hit,
 } from "./api"
 import { Manage } from "./Manage"
@@ -243,10 +244,29 @@ function Reader({
 }
 
 type SearchProps = { corpus: Corpus; token: string; expire: () => void }
+const FTS = "fts-en-or-v1"
+const BM25 = "bm25-en-v1"
 
 function Workspace({ corpus, token, expire }: SearchProps) {
   const box = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
+  const [profile, setProfile] = useState<Profile>(FTS)
+  const [bm25Ready, setBm25Ready] = useState<boolean>()
+  useEffect(() => {
+    let active = true
+    void request<Profile[]>("corpora/" + corpus.id + "/profiles", token)
+      .then((profiles) => {
+        if (active) setBm25Ready(profiles.includes(BM25))
+      })
+      .catch((e) => {
+        if (!active) return
+        setBm25Ready(false)
+        failed(e)
+      })
+    return () => {
+      active = false
+    }
+  }, [corpus.id, token])
   const [limit, setLimit] = useState(10)
   const [language, setLanguage] = useState("")
   const [page, setPage] = useState<Page>()
@@ -294,11 +314,13 @@ function Workspace({ corpus, token, expire }: SearchProps) {
     try {
       const results = await request<Page>("search", token, {
         corpus: corpus.id,
+        profile,
         query: text,
         top_k: limit,
         language: language || null,
         cursor: cursors.at(-1),
       })
+      if (results.profile !== profile) throw new Failure(422)
       setPage(results)
       setHistory(cursors)
       setElapsed(Math.round(performance.now() - start))
@@ -335,7 +357,8 @@ function Workspace({ corpus, token, expire }: SearchProps) {
           </span>
           <h1>{corpus.name}</h1>
           <p>
-            {number(corpus.documents)} documents <span>·</span> PostgreSQL full-text search
+            {number(corpus.documents)} documents <span>·</span>{" "}
+            {profile === FTS ? "PostgreSQL full-text search" : "BM25 keyword ranking"}
           </p>
         </div>
         {!page && <Art />}
@@ -369,6 +392,27 @@ function Workspace({ corpus, token, expire }: SearchProps) {
         </div>
         <div className="options">
           <SlidersHorizontal />
+          <label>
+            Method
+            <select
+              aria-label="Method"
+              value={profile}
+              disabled={busy || !corpus.searchable}
+              onChange={(e) => {
+                setProfile(e.target.value === BM25 ? BM25 : FTS)
+                reset()
+              }}
+            >
+              <option value={FTS}>Full text</option>
+              <option value={BM25} disabled={!bm25Ready}>
+                {bm25Ready
+                  ? "BM25"
+                  : bm25Ready === undefined
+                    ? "BM25 · checking"
+                    : "BM25 · unavailable"}
+              </option>
+            </select>
+          </label>
           <label>
             Language
             <select
@@ -424,7 +468,7 @@ function Workspace({ corpus, token, expire }: SearchProps) {
             <div className="row">
               <h2>
                 <Layers />
-                Search index
+                {profile === FTS ? "Full-text index" : "BM25 index"}
               </h2>
               <span className={corpus.state === "ready" ? "ready" : "label"}>
                 {corpus.state === "ready" ? <CheckCircle2 /> : <CircleAlert />}
@@ -449,7 +493,15 @@ function Workspace({ corpus, token, expire }: SearchProps) {
                 </b>
               </div>
               <div>
-                Index epoch<b>{corpus.epoch}</b>
+                {profile === FTS ? (
+                  <>
+                    Index epoch<b>{corpus.epoch}</b>
+                  </>
+                ) : (
+                  <>
+                    Profile<b>BM25 v1</b>
+                  </>
+                )}
               </div>
             </div>
             {!corpus.searchable && <p>No current indexed documents are available.</p>}
@@ -459,7 +511,7 @@ function Workspace({ corpus, token, expire }: SearchProps) {
       {page && (
         <section className="results" aria-live="polite">
           <div className="row">
-            <h2>Search results</h2>
+            <h2>{page.profile === FTS ? "Full-text" : "BM25"} results</h2>
             <small>
               Page {history.length} · {elapsed} ms
             </small>
@@ -482,7 +534,9 @@ function Workspace({ corpus, token, expire }: SearchProps) {
                   {h.source_locator || "Source unavailable"}
                 </small>
               </span>
-              <span className="score">Score {h.score.toPrecision(4)}</span>
+              <span className="score" title="Compare scores only within this search and method.">
+                Score {h.score.toPrecision(4)}
+              </span>
             </button>
           ))}
           {!!page.hits.length && (

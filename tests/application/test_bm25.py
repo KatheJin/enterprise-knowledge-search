@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from math import log
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -202,3 +204,31 @@ def test_failure_switch_and_rollback(live_bm, space, auth):
     with pytest.raises(InvalidPage):
         service.search(space.reader, q, before.cursor)
     assert service.search(space.reader, replace(q, profile=FTS)) == fts
+
+
+@dbtest
+def test_competing_bm25_publications_have_one_winner(live_bm, space, auth):
+    op = live_bm
+    previous = op.status()[0]
+    candidates = [op.capture(), op.capture()]
+    for candidate in candidates:
+        op.build(candidate.generation)
+    barrier = Barrier(2)
+
+    def activate(candidate):
+        barrier.wait(timeout=10)
+        try:
+            op.switch(candidate.generation, candidate.epoch)
+        except InvalidBuild:
+            return None
+        return candidate.generation
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        winners = [g for g in executor.map(activate, candidates) if g is not None]
+    assert len(winners) == 1
+    rows = op.status()
+    assert [r["generation_id"] for r in rows if r["previous"]] == [previous["generation_id"]]
+    assert [r["generation_id"] for r in rows if r["active"]] == winners
+    assert all(r["epoch"] == previous["epoch"] + 1 for r in rows)
+    page = SearchService(auth).search(space.reader, Request(space.corpus, "pine", profile=PROFILE))
+    assert page.generation == winners[0]

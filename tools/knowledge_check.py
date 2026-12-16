@@ -18,7 +18,13 @@ from tools.workbench import BINDINGS, companion, operator_key
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["create", "resume", "inspect", "replay"])
-    mode = parser.parse_args().mode
+    parser.add_argument(
+        "--bm25", action="store_true", help="Inspect an already published BM25 index"
+    )
+    args = parser.parse_args()
+    mode = args.mode
+    if args.bm25 and mode != "inspect":
+        parser.error("--bm25 requires inspect")
     receipt = ROOT / "artifacts" / "ui" / "synthetic-corpus"
     try:
         settings = Settings()
@@ -38,6 +44,7 @@ def main():
             data = json.dumps(
                 dict(
                     mode=mode,
+                    bm25=args.bm25,
                     files=files,
                     corpus=corpus,
                     password=LOGIN.read_text("ascii"),

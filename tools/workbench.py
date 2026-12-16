@@ -182,8 +182,14 @@ def main():
             operator_key(BINDINGS, pair=True)
             print("Private web operator credential ready.")
             return 0
+        print("Checking local Docker, resource reserves and operator pairing...", flush=True)
         with companion(settings) as relay:
             app = create_app(settings, web=WebProfile.workstation(settings, relay))
+            print(
+                f"Starting the local workbench at http://127.0.0.1:{settings.api_port}. "
+                "Press Ctrl+C to stop.",
+                flush=True,
+            )
             uvicorn.run(
                 app,
                 host="127.0.0.1",
@@ -194,8 +200,15 @@ def main():
                 limit_concurrency=16,
             )
         return 0
+    except ReserveReached:
+        print(
+            "Workbench stopped. Check the local PostgreSQL container, port and resource reserves."
+        )
+        return 1
     except Exception:
-        print("Operator unavailable. Check pairing, port and resource reserves.")
+        print(
+            "Operator unavailable. Check both local keys and run python -m eks --status --library."
+        )
         return 1
 
 

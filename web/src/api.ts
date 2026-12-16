@@ -16,13 +16,20 @@ export type Hit = {
   score: number
   excerpt: string
 }
-export type Page = { hits: Hit[]; cursor: string | null }
+export type Profile = "fts-en-or-v1" | "bm25-en-v1"
+export type Page = { hits: Hit[]; cursor: string | null; profile: Profile }
 export type Detail = Omit<Hit, "score" | "excerpt"> & {
   body: string
   language: string | null
   file?: {
     format: string
-    positions: { unit: string; number: number; start: number; end: number; sheet?: string }[]
+    positions: {
+      unit: string
+      number: number
+      start: number
+      end: number
+      sheet?: string
+    }[]
   }
 }
 export type Session = { token: string; expires_in: number; challenge?: string }
