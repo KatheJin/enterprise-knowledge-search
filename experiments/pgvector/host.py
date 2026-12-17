@@ -2,6 +2,7 @@
 
 import ctypes
 import json
+import math
 import os
 import re
 import secrets
@@ -188,15 +189,19 @@ def endpoint():
     )
 
 
-def preflight():
-    endpoint()
+def docker_free():
     engine = docker("info", "--format", "{{.OSType}} {{.Architecture}} {{.MemTotal}}").split()
     require(engine[:2] == ["linux", "x86_64"], "engine")
     usage = sum(
         used_mib(x)
         for x in docker("stats", "--no-stream", "--format", "{{.MemUsage}}").splitlines()
     )
-    headroom = int(engine[2]) / MIB - usage
+    return int(int(engine[2]) / MIB - usage)
+
+
+def preflight(full=False):
+    endpoint()
+    headroom = docker_free()
     free = int(guest("df", "-Pk", "/mnt/docker-desktop-disk").splitlines()[-1].split()[3]) * 1024
     mem = int(re.search(r"MemAvailable:\s+(\d+)", guest("cat", "/proc/meminfo"))[1]) // 1024
     disk = storage()
@@ -214,7 +219,9 @@ def preflight():
         flush=True,
     )
     admission(win, mem, headroom, disk, free)
-    return win, mem, disk, free
+    if full:
+        require(win >= 4352, "qualification_start")
+    return win, mem, disk, free, headroom
 
 
 def verify_tag(tag):
@@ -347,37 +354,138 @@ def disk_sample(base, available):
     require(available >= 30 * GIB and base - available <= 3 * GIB, "disk_runtime")
 
 
+def stability():
+    """One pre-start window. Keep the whole range, including the final preflight."""
+    values = []
+    for i in range(31):
+        if i:
+            time.sleep(1)
+        values.append(windows())
+    print(
+        json.dumps({"host_min": min(values), "host_max": max(values), "readings": len(values)}),
+        flush=True,
+    )
+    require(min(values) >= 4352, "unstable_host")
+    return values
+
+
+def expansion(initial, stats, growth, headroom):
+    """Retain the historical floor and allow extra client, working set and cache growth."""
+    win, _, physical, virtual, *_ = initial
+    rows = max(8 * MIB, 20 * growth)
+    additional = 32 + math.ceil(1.3 * rows / MIB)
+    delta = max(win, stats["windows_max"]) - stats["windows_min"]
+    budget = max(2100, math.ceil(1.30 * delta))
+    peak = math.ceil(1.3 * (stats["container_max"] + rows / MIB))
+    disk = math.ceil(1.3 * (max(stats["disk_growth"], stats["virtual_growth"]) + rows + 128 * MIB))
+    return dict(
+        windows_delta=budget,
+        windows_remaining=win - budget,
+        additional_mib=additional,
+        container_mib=peak,
+        linux_remaining=stats["linux_min"] - peak,
+        docker_headroom=headroom,
+        disk=disk,
+        disk_remaining=min(physical, virtual) - disk,
+    )
+
+
+def allowed(budget):
+    return (
+        budget["windows_remaining"] >= 2048 + budget["additional_mib"]
+        and budget["container_mib"] <= 512
+        and budget["linux_remaining"] >= 1024
+        and budget["docker_headroom"] >= 1536
+        and budget["disk"] <= 3 * GIB
+        and budget["disk_remaining"] >= 30 * GIB
+    )
+
+
+def window():
+    return dict(
+        windows_min=None,
+        windows_max=0,
+        linux_min=None,
+        container_max=0,
+        disk_growth=0,
+        virtual_growth=0,
+        disk_min=None,
+        virtual_min=None,
+        samples=0,
+        cpu_usec=0,
+        swap_samples=0,
+        swap_streak_max=0,
+        oom=0,
+    )
+
+
+def extremes(stats, **values):
+    for key, value in values.items():
+        old = stats[key]
+        choose = min if key.endswith("_min") else max
+        stats[key] = value if old is None else choose(old, value)
+
+
 class Monitor:
-    def __init__(self, cid, limits):
+    """Serialize observations, latching, snapshots and transitions. Never join under lock."""
+
+    def __init__(self, cid, limits, readings=()):
         self.cid = cid
         self.initial = limits
         self.stopped = threading.Event()
         self.failed = threading.Event()
         self.last = 0
         self.swap = None
+        self.cpu = None
         self.streak = 0
-        self.stats = {
-            "windows_min": limits[0],
-            "linux_min": limits[1],
-            "container_max": 0,
-            "disk_growth": 0,
-            "samples": 0,
-            "cpu_usec": 0,
-            "swap_samples": 0,
-        }
+        self._total = window()
+        self._phase = window()
+        self._entered_b = False
+        self.decision = None
         self.thread = threading.Thread(target=self.loop, daemon=True)
-        self.lock = threading.Lock()
+        self._lock = threading.RLock()
+        win, linux, disk, virtual, *_ = limits
+        for s in (self._total, self._phase):
+            extremes(
+                s,
+                windows_min=min(win, *readings) if readings else win,
+                windows_max=max(win, *readings) if readings else win,
+                linux_min=linux,
+                disk_min=disk,
+                virtual_min=virtual,
+            )
 
-    def sample(self):
-        with self.lock:
+    def snapshot(self):
+        with self._lock:
+            return self._total.copy(), self._phase.copy(), self.failed.is_set()
+
+    def _live(self):
+        require(
+            not self.failed.is_set() and self.last and time.monotonic() - self.last < 12, "monitor"
+        )
+
+    def check(self):
+        with self._lock:
             try:
-                require(not self.failed.is_set(), "monitor")
-                self._sample()
+                self._live()
+                win = windows()
+                disk = storage()
+                for s in (self._total, self._phase):
+                    extremes(
+                        s,
+                        windows_min=win,
+                        windows_max=win,
+                        disk_min=disk,
+                        disk_growth=self.initial[2] - disk,
+                    )
+                require(win >= 2048, "windows_runtime")
+                disk_sample(self.initial[2], disk)
+                self._live()
             except BaseException:
                 self.failed.set()
                 raise
 
-    def _sample(self):
+    def _guest(self):
         raw = docker(
             "exec",
             self.cid,
@@ -390,15 +498,6 @@ class Monitor:
             timeout=6,
         )
         fields = dict(re.findall(r"(?m)^([a-zA-Z_]+):?\s+(\d+)", raw))
-        available = int(fields["MemAvailable"]) // 1024
-        swap = int(fields["pswpout"]) + int(fields["pswpin"])
-        self.streak = self.streak + 1 if self.swap is not None and swap > self.swap else 0
-        self.swap = swap
-        charge = int(raw.splitlines()[-1]) / MIB
-        require(
-            self.streak < 3 and not int(fields["oom"]) and not int(fields["oom_kill"]), "pressure"
-        )
-        require(available >= 1024 and charge <= 512, "guest_runtime")
         space = (
             int(
                 docker("exec", self.cid, "df", "-Pk", "/var/lib/postgresql/data", timeout=6)
@@ -407,30 +506,74 @@ class Monitor:
             )
             * 1024
         )
-        disk_sample(self.initial[3], space)
-        s = self.stats
-        s.update(
-            linux_min=min(available, s["linux_min"]),
-            container_max=max(round(charge, 2), s["container_max"]),
-            samples=s["samples"] + 1,
-            cpu_usec=int(fields["usage_usec"]),
-            swap_samples=s["swap_samples"] + int(self.streak > 0),
+        return (
+            int(fields["MemAvailable"]) // 1024,
+            int(raw.splitlines()[-1]) / MIB,
+            int(fields["pswpout"]) + int(fields["pswpin"]),
+            int(fields["usage_usec"]),
+            int(fields["oom"]) + int(fields["oom_kill"]),
+            space,
         )
-        self.last = time.monotonic()
-        self.check()
 
-    def check(self):
-        try:
-            require(not self.failed.is_set() and time.monotonic() - self.last < 12, "monitor")
-            win = windows()
-            disk = storage()
-            self.stats["windows_min"] = min(self.stats["windows_min"], win)
-            self.stats["disk_growth"] = max(self.stats["disk_growth"], self.initial[2] - disk)
-            require(win >= 2048, "windows_runtime")
-            disk_sample(self.initial[2], disk)
-        except BaseException:
-            self.failed.set()
-            raise
+    def sample(self):
+        with self._lock:
+            try:
+                start = time.monotonic()
+                require(not self.failed.is_set(), "monitor")
+                if self.last:
+                    self._live()
+                linux, charge, swap, cpu, oom, space = self._guest()
+                require(time.monotonic() - start < 12, "sample_timeout")
+                if self.last:
+                    self._live()
+                require(
+                    self.cpu is None or (cpu >= self.cpu and swap >= self.swap), "counter_reset"
+                )
+                self.streak = self.streak + 1 if self.swap is not None and swap > self.swap else 0
+                for s in (self._total, self._phase):
+                    extremes(
+                        s,
+                        linux_min=linux,
+                        container_max=charge,
+                        virtual_min=space,
+                        virtual_growth=self.initial[3] - space,
+                        swap_streak_max=self.streak,
+                        oom=oom,
+                    )
+                    s["samples"] += 1
+                    s["swap_samples"] += int(self.streak > 0)
+                    if self.cpu is not None:
+                        s["cpu_usec"] += cpu - self.cpu
+                self.swap, self.cpu = swap, cpu
+                require(self.streak < 3 and not oom, "pressure")
+                require(linux >= 1024 and 0 < charge <= 512, "guest_runtime")
+                disk_sample(self.initial[3], space)
+                self.last = start
+                self.check()
+            except BaseException:
+                self.failed.set()
+                raise
+
+    def enter_b(self, growth):
+        # All checkpoint I/O precedes this call. No unlocked sampling gap between
+        # the last observation, the admission decision and advancing the window.
+        with self._lock:
+            try:
+                self._live()
+                require(not self._entered_b, "stage_replay")
+                headroom = docker_free()
+                self.sample()
+                total, stage, _ = self.snapshot()
+                budget = expansion(self.initial, total, growth, headroom)
+                self.decision = budget.copy()
+                require(allowed(budget), "stage_b_budget")
+                self._live()
+                self._phase = window()
+                self._entered_b = True
+                return total, stage, budget
+            except BaseException:
+                self.failed.set()
+                raise
 
     def loop(self):
         try:
@@ -449,5 +592,4 @@ class Monitor:
         self.thread.join(15)
         require(not self.thread.is_alive(), "sampler_exit")
         if exc[0] is None:
-            self.check()
             self.sample()

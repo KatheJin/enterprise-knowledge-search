@@ -40,12 +40,19 @@ def main():
             x = e[1] + sign * delta * e[0]
             edge.append(x / np.linalg.norm(x))
     probes = np.asarray(edge, dtype="<f4")
+    checksum = hashlib.sha256()
+
+    def send(block):
+        checksum.update(block)
+        sys.stdout.buffer.write(block)
+
     for matrix, qs in ((docs, queries), (probes, probes[:1])):
         for x in (matrix, qs):
             for i in range(0, len(x), 32):
-                sys.stdout.buffer.write(x[i : i + 32].tobytes())
+                send(x[i : i + 32].tobytes())
         for q in qs:
-            sys.stdout.buffer.write(cosine_distance(q, matrix).astype("<f8").tobytes())
+            send(cosine_distance(q, matrix).astype("<f8").tobytes())
+    sys.stdout.buffer.write(checksum.digest())
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from .contract import PIN, Rejected, require
 from .database import connect, finish_pending, provision, reader_pool, verify_schema
 from .fixtures import FINGERPRINTS, generate
 from .host import (
+    FILES,
     HERE,
     IMAGE,
     OUTPUT,
@@ -27,6 +28,7 @@ from .host import (
     ROLES,
     Monitor,
     acquire,
+    active_wsl,
     create_secrets,
     docker,
     endpoint,
@@ -36,6 +38,7 @@ from .host import (
     preflight,
     run,
     secret,
+    stability,
     windows,
 )
 from .trial import CANARY, negative, qualify
@@ -124,17 +127,56 @@ def check_logs(cid):
     scan((result.stdout + result.stderr).decode(errors="replace"))
 
 
+def local_credentials():
+    require(len({secret(key) for key in FILES}) == len(FILES), "credential_inventory")
+    require(
+        (PRIVATE / "compose.env").read_text(encoding="ascii")
+        == "LAB_INSTANCE=" + secret("instance") + "\n",
+        "instance_file",
+    )
+    for file in (IDFILE, COMPLETE, PRIVATE / "compose.env"):
+        require(file.resolve() == file and file.is_file(), "identity_files")
+    return hashlib.sha256(b"".join(secret(key).encode() for key in FILES)).digest()
+
+
+def check_resume():
+    """Never start Desktop or a database. Password authentication requires a running server."""
+    endpoint()
+    active_wsl()
+    docker("info", "--format", "{{.OSType}}")
+    local_credentials()
+    verified(False)
+    network_check(resume=True)
+    print("retained_lab_stopped_identity_and_limits_ok", flush=True)
+    preflight(full=True)
+
+
 @contextlib.contextmanager
 def running(first):
     endpoint()
+    active_wsl()
     network_check(resume=True)
     record = verified(first)
     cid = record["container"]
-    limits = preflight()
+    readings = []
+    if not first:
+        credentials = local_credentials()
+        readings = stability()
+        require(credentials == local_credentials() and verified(False) == record, "resume_drift")
+    limits = preflight(full=not first)
+    started = False
     try:
+        require(
+            docker("inspect", cid, "--format", "{{.State.Running}}") == "false", "external_start"
+        )
+        if not first:
+            readings.append(windows())
+            require(readings[-1] >= 4352, "final_host")
         docker("start", cid, timeout=45)
+        started = True
         for _ in range(45):
-            require(windows() >= 2048, "host_boot")
+            readings.append(windows())
+            require(readings[-1] >= 2048, "host_boot")
             state = json.loads(docker("inspect", cid, "--format", "{{json .State}}"))
             require(state["Running"] and not state["OOMKilled"], "boot")
             if state["Health"]["Status"] == "healthy":
@@ -145,11 +187,11 @@ def running(first):
         require(identity()[0] == record, "changed_container")
         binding = docker("port", cid, "5432/tcp")
         require(binding == "127.0.0.1:5434", "binding")
-        with Monitor(cid, limits) as guard:
+        with Monitor(cid, limits, readings) as guard:
             yield record, guard
     finally:
         # Only the exact container whose stopped identity was verified may be stopped.
-        if docker("inspect", cid, "--format", "{{.State.Running}}") == "true":
+        if started and docker("inspect", cid, "--format", "{{.State.Running}}") == "true":
             docker("stop", "--timeout", "30", cid, timeout=45)
         state = json.loads(docker("inspect", cid, "--format", "{{json .State}}"))
         require(
@@ -183,7 +225,7 @@ def probe():
     report = {"checks": {}}
     with running(False) as (_, guard):
         verify_schema()
-        _, edge = generate()
+        _, edge = generate(guard.check)
         with reader_pool() as pool, connect("writer") as writer, connect("diagnostic") as diag:
             negative(edge, guard, pool, writer, diag, report, int(uuid.uuid4().hex[:6], 16) * 10)
     print(json.dumps(report))
@@ -195,6 +237,8 @@ def guarded_trial():
     folder = OUTPUT / uuid.uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
     report = {
+        "format": 2,
+        "run": folder.name,
         "status": "stopped",
         "profile": PIN,
         "inputs": FINGERPRINTS,
@@ -208,19 +252,25 @@ def guarded_trial():
     def checkpoint():
         nonlocal seq
         seq += 1
+        report["checkpoint"] = seq
         save_once(folder / f"part-{seq}.json", report)
         print(json.dumps({"primary": report["primary"], "checkpoint": seq}), flush=True)
 
     captured = io.StringIO()
     handler = logging.StreamHandler(captured)
     logging.getLogger().addHandler(handler)
+    guard = None
     try:
         with running(False) as (_, guard):
             verify_schema()
-            report["resources"] = guard.stats
+            report["resources"] = guard.snapshot()[0]
             report["initial"] = guard.initial
             with contextlib.redirect_stderr(captured):
                 qualify(guard, report, checkpoint, int(folder.name[:6], 16) * 10)
+        total, stage, failed = guard.snapshot()
+        require(not failed, "monitor_exit")
+        report["resources"] = total
+        report["1000"]["resource_window"] = stage
         require(
             report["primary"] == 10800
             and run("git", "rev-parse", "HEAD") == revision
@@ -228,16 +278,47 @@ def guarded_trial():
             "completion",
         )
     except BaseException:
+        if guard is not None:
+            total, stage, failed = guard.snapshot()
+            report["resources"] = total
+            report["monitor_failed"] = failed
+            if guard.decision is not None:
+                report["stage_b_estimate"] = guard.decision
+            if str(report.get("stage")) in report:
+                report[str(report["stage"])]["resource_window"] = stage
         checkpoint()
         raise
     finally:
         logging.getLogger().removeHandler(handler)
         # Stopped runs must pass the same in-memory leakage check.
         scan(captured.getvalue())
+    from .audit import validate
+
+    report["exit"] = {
+        "worker_reaped": True,
+        "monitor_clean": True,
+        "container_exit": 0,
+        "docker_log_clean": True,
+        "client_log_clean": True,
+    }
+    checkpoint()
     report["status"] = "complete"
+    validate(json.loads(json.dumps(report, allow_nan=False)), revision)
     data = json.dumps(report, sort_keys=True, allow_nan=False).encode()
     (folder / "aggregate.json").write_bytes(data)
-    save_once(folder / "complete.json", {"sha256": hashlib.sha256(data).hexdigest()})
+    save_once(
+        folder / "complete.json",
+        {
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "run": folder.name,
+            "code": revision,
+            "checkpoint": seq,
+            "parts": [
+                hashlib.sha256((folder / f"part-{n}.json").read_bytes()).hexdigest()
+                for n in range(1, seq + 1)
+            ],
+        },
+    )
     print("qualified_10800", flush=True)
 
 
@@ -263,6 +344,7 @@ def failure(exc):
 
 def main():
     actions = {
+        "check-resume": check_resume,
         "check": lambda: (endpoint(), network_check(), preflight()),
         "acquire": acquire,
         "prepare": prepare,

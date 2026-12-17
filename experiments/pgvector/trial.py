@@ -25,7 +25,8 @@ from .contract import (
     wire,
 )
 from .database import borrow, connect, proof, reader_pool, scope
-from .fixtures import generate
+from .fixtures import Data, generate
+from .host import expansion
 
 P = bytes.fromhex(PIN)
 WRONG = bytes(32)
@@ -87,13 +88,19 @@ class Trial:
                 c.execute("SET LOCAL enable_nestloop=off")
             return c.execute(statement, args).fetchone()[0]
 
-    def seed(self):
+    def seed(self, expansion_from=None):
         f = self.f
         digests = [hashlib.sha256(proof(f.tenant, a).encode()).digest() for a in (1, 2)]
-        self.op(
-            "SELECT lab.seed(%s,%s,%s,%s,%s,%s)",
-            (f.corpus, f.size, admit(json.dumps(PROFILE)), P, *digests),
-        )
+        args = (f.corpus, f.size, admit(json.dumps(PROFILE)), P, *digests)
+        if expansion_from is None:
+            self.guard.check()
+        else:
+            # The last full sample is the gate to the very first Stage B transaction.
+            total, stage, budget = self.guard.enter_b(expansion_from["g2"]["relation_delta"])
+            expansion_from["resource_window"] = stage
+            self.report.update(stage=1000, stage_b_estimate=budget, admission_snapshot=total)
+        with scope(self.writer, f.tenant):
+            self.writer.execute("SELECT lab.seed(%s,%s,%s,%s,%s,%s)", args)
 
     def policy(self, actor, mode, ids=(), enabled=True):
         f = self.f
@@ -175,6 +182,7 @@ class Trial:
         return duration
 
     def metrics(self):
+        self.guard.check()
         with scope(self.diag, self.f.tenant):
             row = self.diag.execute(
                 """SELECT m.*, pg_current_wal_insert_lsn() - '0/0'::pg_lsn,
@@ -200,6 +208,7 @@ class Trial:
         )
 
     def page(self, actor=1, k=50, q=None, p=P, tenant=None, token=None, cid=None):
+        self.guard.check()
         start = time.perf_counter()
         with (
             borrow(self.pool) as db,
@@ -242,7 +251,8 @@ class Trial:
             # Compare all eligible rows under reverse insertion and rollback too.
             fingerprint = hashlib.sha256(repr(actual).encode()).digest()
             require(baseline.setdefault((actor, i), fingerprint) == fingerprint, "generation_order")
-            cached.append((actual, expected))
+            # Full domain and inversion checks finished above. Retain only scored prefixes.
+            cached.append((actual[: max(KS)], expected[: max(KS)]))
         for _ in range(3):
             db_ms = []
             end_ms = []
@@ -259,6 +269,8 @@ class Trial:
                     end_ms.append(client_ms)
                     totals["db_ms"].append(sql_ms)
                     totals["client_ms"].append(client_ms)
+                    totals[f"db_k{k}"].append(sql_ms)
+                    totals[f"client_k{k}"].append(client_ms)
                     by_k[k]["ordered"] += matched
                     by_k[k]["sets"] += same_set
                     by_k[k]["db"].append(sql_ms)
@@ -273,13 +285,14 @@ class Trial:
             sets=sets,
             near_tie_pages=900 - exact,
             rounds=rounds,
-            eligible=len(cached[0][0]),
+            eligible=len(errors) // len(cached),
         )
 
     def qualify(self):
         baseline = {}
         result = {}
-        totals = {mode: {"db_ms": [], "client_ms": []} for mode in ("full", "selective")}
+        metrics = ["db_ms", "client_ms", *(f"{m}_k{k}" for m in ("db", "client") for k in KS)]
+        totals = {mode: {m: [] for m in metrics} for mode in ("full", "selective")}
         for g, phase in ((1, "g1"), (2, "g2"), (1, "rollback")):
             self.guard.check()
             before = self.metrics()
@@ -288,6 +301,7 @@ class Trial:
             after = self.metrics()
             data.update(
                 storage=after,
+                before=before,
                 wal_delta=after["wal"] - before["wal"],
                 relation_delta=after["relations"] - before["relations"],
             )
@@ -493,6 +507,62 @@ class Trial:
         self.counts["lifecycle"] = 5
 
 
+def publication_boundary(edge, guard, pool, writer, diag, report, tenant):
+    # Reassign the three basis scores to different documents. Every distance
+    # changes between generations. Neither fixture touches the random matrices.
+    def fixture(indices):
+        data = Data([edge.docs[i] for i in indices], edge.queries, [])
+        return Trial(Fixture(3, tenant, 1), data, guard, pool, writer, diag, report)
+
+    old = fixture([0, 60, 120])
+    new = fixture([120, 0, 60])
+    original = [(1, 1, 0.0), (2, 1, 1.0), (3, 1, 2.0)]
+    replacement = [(2, 1, 0.0), (3, 1, 1.0), (1, 1, 2.0)]
+    old.seed()
+    old.build(1)
+    old.publish(1)
+    new.epoch = 1
+    new.build(2)
+    pending = threading.Event()
+    release = threading.Event()
+
+    def publisher():
+        with connect("writer") as db, db.transaction():
+            # switch's nested transaction only releases a savepoint here.
+            require(new.switch(2, db=db) == 2, "publisher_epoch")
+            pending.set()
+            require(release.wait(8), "reader_timeout")
+            guard.check()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(publisher)
+        try:
+            require(pending.wait(8), "publisher_timeout")
+            require(old.page()[0] == original, "mixed_before_commit")
+            before = old.metrics()
+            require(before["events"] == before["epoch"] == 1, "premature_epoch")
+        finally:
+            release.set()
+        result.result(timeout=10)
+
+    new.epoch = 2
+    require(new.page()[0] == replacement, "mixed_after_commit")
+    new.stage(3)
+    with denied(new.counts, "failed_activation", ("P0001",)):
+        new.switch(3)
+    after = new.metrics()
+    require(
+        after["epoch"] == after["events"] == 2 and new.page()[0] == replacement, "failed_switch"
+    )
+    new.policy(2, ALLOW, [1, 2])
+    require(new.page(2)[0] == [replacement[0], replacement[2]], "new_scope")
+    new.policy(2, ALLOW, [1])
+    new.publish(1, True)
+    require(new.page()[0] == original and new.page(2)[0] == original[:1], "rollback_scope")
+    new.counts["concurrent_pages"] = 6
+    new.counts["reader_publisher"] = 1
+
+
 def negative(edge, guard, pool, writer, diag, report, offset):
     def setup(t, c):
         trial = Trial(Fixture(184, t, c), edge, guard, pool, writer, diag, report)
@@ -513,6 +583,7 @@ def negative(edge, guard, pool, writer, diag, report, offset):
     main.invalid()
     main.race()
     main.lifecycle(other)
+    publication_boundary(edge, guard, pool, writer, diag, report, offset + 5)
 
     # A failure in the authority transport must propagate without returning a page.
     def offline():
@@ -532,43 +603,26 @@ def negative(edge, guard, pool, writer, diag, report, offset):
 
 def qualify(guard, report, record, offset):
     guard.check()
-    normal, edge = generate()
+    normal, edge = generate(guard.check)
     guard.check()
     with reader_pool() as pool, connect("writer") as writer, connect("diagnostic") as diag:
+        report["stage"] = 100
         for size, t in ((100, 1), (1000, 2)):
-            report["stage"] = size
             trial = Trial(Fixture(size, offset + t, 1), normal, guard, pool, writer, diag, report)
-            trial.seed()
+            trial.seed(report.get("100"))
             result = trial.qualify()
             report[str(size)] = result
             require(report["primary"] == t * 5400, "primary_count")
             if t == 1:
                 negative(edge, guard, pool, writer, diag, report, offset)
-            guard.sample()
-            report[str(size)]["resource_window"] = guard.stats.copy()
-            if t == 1:
-                stats = guard.stats
-                delta = max(0, guard.initial[0] - stats["windows_min"])
-                growth = max(
-                    0, result["g2"]["storage"]["relations"] - result["g1"]["storage"]["relations"]
-                )
-                projected = math.ceil(1.3 * (stats["disk_growth"] + 20 * growth + 128 * 1024**2))
-                peak = math.ceil(1.3 * (stats["container_max"] + 20 * growth / 1024**2))
-                report["stage_b_estimate"] = dict(
-                    disk=projected, container_mib=peak, windows_delta=math.ceil(1.3 * delta)
+                guard.sample()
+                total, stage, _ = guard.snapshot()
+                result["resource_window"] = stage
+                growth = result["g2"]["relation_delta"]
+                report["resources"] = total
+                report["stage_b_estimate"] = expansion(
+                    guard.initial, total, growth, guard.initial[4]
                 )
                 record()
+            else:
                 guard.check()
-                require(
-                    projected <= 3 * 1024**3
-                    and peak <= 512
-                    and guard.initial[0] - 1.3 * delta >= 2048
-                    and stats["linux_min"] - peak >= 1024,
-                    "stage_b_budget",
-                )
-                with guard.lock:
-                    guard.stats.update(
-                        windows_min=guard.initial[0], linux_min=guard.initial[1], container_max=0
-                    )
-                guard.sample()
-            record()
