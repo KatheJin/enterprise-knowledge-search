@@ -12,6 +12,7 @@ import sys
 import time
 import traceback
 import uuid
+from dataclasses import dataclass
 
 import psycopg
 
@@ -22,6 +23,7 @@ from .host import (
     FILES,
     HERE,
     IMAGE,
+    NAME,
     OUTPUT,
     PRIVATE,
     PROJECT,
@@ -151,6 +153,186 @@ def check_resume():
     preflight(full=True)
 
 
+# A successful "docker start" invocation does not expose the Engine's 204 vs 304.
+# Request the same operation on the verified Desktop pipe and return only its status.
+_START = r"""
+$ErrorActionPreference = 'Stop'
+$p = [IO.Pipes.NamedPipeClientStream]::new('.', 'dockerDesktopLinuxEngine',
+                                         [IO.Pipes.PipeDirection]::InOut)
+try {
+    $p.Connect(4000)
+    $request = "POST /v1.47/containers/CID/start HTTP/1.1`r`nHost: docker`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+    $b = [Text.Encoding]::ASCII.GetBytes($request)
+    $p.Write($b, 0, $b.Length)
+    $line = [IO.StreamReader]::new($p).ReadLine()
+    if ($line -cmatch '^HTTP/1\.[01] (204|304) ') {
+        [Console]::WriteLine($Matches[1])
+        [Console]::Out.Flush()
+    } else { exit 1 }
+} finally { $p.Dispose() }
+"""
+
+
+def inspect_state(cid):
+    for attempt in range(3):
+        try:
+            line = docker(
+                "container",
+                "inspect",
+                cid,
+                "--format",
+                "{{.Id}} {{.Name}} {{.RestartCount}} {{json .State}}",
+                timeout=4,
+            )
+        except (OSError, subprocess.SubprocessError, Rejected):
+            if attempt == 2:
+                raise Rejected("engine_unavailable") from None
+            time.sleep(0.5)
+        else:
+            actual, name, restarts, raw = line.split(" ", 3)
+            require((actual, name, restarts) == (cid, "/" + NAME, "0"), "identity_drift")
+            return json.loads(raw)
+
+
+@dataclass
+class Start:
+    cid: str
+    before: dict
+    since: str
+    request: str = "not_sent"
+    process: tuple | None = None
+    cleanup: str = "not_requested"
+    dispute: str | None = None
+
+    def send(self):
+        require(re.fullmatch("[0-9a-f]{64}", self.cid), "container_id")
+        command = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            _START.replace("CID", self.cid),
+        ]
+        self.request = "pending"
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=45, check=True)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+            self.receipt(exc.stdout)
+            raise
+        self.receipt(result.stdout)
+        require(self.request != "external", "external_start")
+        require(self.request == "confirmed", "start_unconfirmed")
+
+    def receipt(self, output):
+        if output and output.strip() == b"204":
+            self.request = "confirmed"
+        elif output and output.strip() == b"304":
+            self.request = "external"
+
+    def observe(self):
+        try:
+            return self._observe()
+        except Rejected as exc:
+            if str(exc) in (
+                "identity_drift",
+                "start_unattributed",
+                "external_restart",
+                "not_running",
+            ):
+                self.dispute = str(exc)
+            raise
+
+    def _observe(self):
+        state = inspect_state(self.cid)
+        require(self.request != "external", "external_start")
+        require(
+            self.request == "confirmed",
+            "start_unattributed" if state["Running"] else "start_unknown",
+        )
+        require(
+            state["Running"] and state["Status"] == "running" and state["Pid"] > 0, "not_running"
+        )
+        current = (state["StartedAt"], state["Pid"])
+        if self.process is None:
+            require(current[0] and current[0] != self.before["StartedAt"], "start_unattributed")
+            # Reject a second start even if it preceded our first successful inspect.
+            until = docker("info", "--format", "{{.SystemTime}}", timeout=4)
+            events = docker(
+                "events",
+                "--since",
+                self.since,
+                "--until",
+                until,
+                "--filter",
+                "container=" + self.cid,
+                "--filter",
+                "event=start",
+                "--format",
+                "{{.Actor.ID}}",
+                timeout=5,
+            )
+            require(events.splitlines() == [self.cid], "start_unattributed")
+            self.process = current
+        require(current == self.process, "external_restart")
+        return state
+
+    def stop(self, record):
+        self.cleanup = "unverified"
+        if self.dispute:
+            inspect_state(self.cid)
+            raise Rejected(self.dispute)
+        self.observe()
+        require(identity()[0] == record, "identity_drift")
+        self.observe()
+        try:
+            docker("stop", "--timeout", "30", self.cid, timeout=45)
+        except BaseException as exc:
+            self.cleanup = (
+                "stop_timeout" if isinstance(exc, subprocess.TimeoutExpired) else "stop_failed"
+            )
+            # Never retry a mutation or turn a CLI failure into success.
+            try:
+                state = inspect_state(self.cid)
+            except Exception:
+                self.cleanup += "_unverified"
+            else:
+                self.cleanup += "_running" if state["Running"] else "_inactive"
+            raise
+        state = inspect_state(self.cid)
+        require(
+            state["Status"] == "exited"
+            and not state["Running"]
+            and not state["OOMKilled"]
+            and state["ExitCode"] == 0
+            and state["StartedAt"] == self.process[0]
+            and state["FinishedAt"] != self.before["FinishedAt"],
+            "stop_unverified",
+        )
+        self.cleanup = "verified_stopped"
+        check_logs(self.cid)
+        print("verified_lab_stopped", flush=True)
+
+    def finish(self, record, primary):
+        if self.request == "not_sent":
+            return
+        details = {"request": self.request}
+        try:
+            self.stop(record)
+        except BaseException as cleanup:
+            info = failure(cleanup)
+            if self.cleanup == "unverified" and "reason" in info:
+                self.cleanup = info["reason"]
+            else:
+                details["cleanup_error"] = info.get("reason", info["kind"])
+            if primary is None:
+                primary = cleanup
+                raise
+        finally:
+            if primary is not None:
+                details["cleanup"] = self.cleanup
+                primary.lab_lifecycle = details
+
+
 @contextlib.contextmanager
 def running(first):
     endpoint()
@@ -164,42 +346,48 @@ def running(first):
         readings = stability()
         require(credentials == local_credentials() and verified(False) == record, "resume_drift")
     limits = preflight(full=not first)
-    started = False
+    since = docker("info", "--format", "{{.SystemTime}}", timeout=4)
+    before = inspect_state(cid)
+    require(
+        before["Status"] == ("created" if first is True else "exited")
+        and not before["Running"]
+        and before["Pid"] == 0
+        and not before["OOMKilled"]
+        and before["ExitCode"] == 0
+        and before["StartedAt"]
+        and before["FinishedAt"]
+        and since,
+        "external_start",
+    )
+    start = Start(cid, before, since)
+    primary = None
     try:
-        require(
-            docker("inspect", cid, "--format", "{{.State.Running}}") == "false", "external_start"
-        )
         if not first:
             readings.append(windows())
             require(readings[-1] >= 4352, "final_host")
-        docker("start", cid, timeout=45)
-        started = True
+        start.send()
         for _ in range(45):
             readings.append(windows())
             require(readings[-1] >= 2048, "host_boot")
-            state = json.loads(docker("inspect", cid, "--format", "{{json .State}}"))
+            state = start.observe()
             require(state["Running"] and not state["OOMKilled"], "boot")
             if state["Health"]["Status"] == "healthy":
                 break
             time.sleep(1)
         else:
             raise Rejected("health_timeout")
-        require(identity()[0] == record, "changed_container")
+        if identity()[0] != record:
+            start.dispute = "identity_drift"
+            raise Rejected("identity_drift")
         binding = docker("port", cid, "5432/tcp")
         require(binding == "127.0.0.1:5434", "binding")
         with Monitor(cid, limits, readings) as guard:
             yield record, guard
+    except BaseException as exc:
+        primary = exc
+        raise
     finally:
-        # Only the exact container whose stopped identity was verified may be stopped.
-        if started and docker("inspect", cid, "--format", "{{.State.Running}}") == "true":
-            docker("stop", "--timeout", "30", cid, timeout=45)
-        state = json.loads(docker("inspect", cid, "--format", "{{json .State}}"))
-        require(
-            state["Status"] == "exited" and not state["OOMKilled"] and state["ExitCode"] == 0,
-            "stop",
-        )
-        check_logs(cid)
-        print("verified_lab_stopped", flush=True)
+        start.finish(record, primary)
 
 
 def initialize():
@@ -277,7 +465,8 @@ def guarded_trial():
             and not run("git", "status", "--porcelain"),
             "completion",
         )
-    except BaseException:
+    except BaseException as exc:
+        report["failure"] = failure(exc)
         if guard is not None:
             total, stage, failed = guard.snapshot()
             report["resources"] = total
@@ -330,6 +519,8 @@ def failure(exc):
         "kind": type(exc).__name__,
         "frames": [(f.name, f.lineno) for f in frames if "pgvector" in f.filename],
     }
+    if hasattr(exc, "lab_lifecycle"):
+        result["lifecycle"] = exc.lab_lifecycle
     if isinstance(exc, Rejected) and re.fullmatch("[a-zA-Z0-9_]+", str(exc)):
         result["reason"] = str(exc)
     if isinstance(exc, psycopg.Error):

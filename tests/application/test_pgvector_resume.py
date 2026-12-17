@@ -323,7 +323,7 @@ def stage(n, window):
             relations=5000000 + epoch * 100,
             projection=4000000,
             policy=2,
-            wal=5000 + epoch * 20,
+            wal=(5000 if n == 100 else 5060) + epoch * 20,
             retained=100,
             database=6000000,
         )
@@ -432,8 +432,7 @@ def test_invalid_record(path, value):
         audit.validate(r, "a" * 40)
 
 
-def test_success_and_receipts(tmp_path, monkeypatch):
-    doc = synthetic()
+def receipts(tmp_path, monkeypatch, doc):
     folder = tmp_path / doc["run"]
     folder.mkdir()
 
@@ -462,6 +461,12 @@ def test_success_and_receipts(tmp_path, monkeypatch):
         sha256=write("aggregate.json", doc),
     )
     monkeypatch.setattr(audit, "git_read", lambda *args: doc["code"])
+    return folder, write, marker
+
+
+def test_success_and_receipts(tmp_path, monkeypatch):
+    doc = synthetic()
+    folder, write, marker = receipts(tmp_path, monkeypatch, doc)
     with pytest.raises(Rejected):
         audit.audit_folder(folder)
     write("complete.json", marker)
@@ -487,3 +492,46 @@ def test_malformed_counts_and_json():
     del r["100"]["g2"]["full"]["rounds"][0]["by_k"]["50"]
     with pytest.raises(Rejected):
         audit.validate(r, "a" * 40)
+
+
+@pytest.mark.parametrize(
+    "k,matched,error,wal_shift,reason",
+    [
+        (1, 100, 1e-7, 0, "singleton_order"),
+        (50, 99, 1e-7, 0, "full_coverage"),
+        (10, 100, 0, 0, "exact_order"),
+        (10, 99, 0, 0, "exact_order"),
+        (None, 100, 0, -60, "stage_wal"),
+        (None, 100, 0, -1, "stage_wal"),
+        (None, 100, 0, 0, None),
+        (1, 99, 1e-7, 1, None),
+        (10, 100, 1e-7, 0, None),
+        (10, 99, 1e-7, 0, None),
+        (50, 100, 1e-7, 0, None),
+    ],
+)
+def test_consistent_receipts(tmp_path, monkeypatch, k, matched, error, wal_shift, reason):
+    doc = synthetic()
+    for epoch in audit.EPOCHS:
+        for field in ("before", "storage"):
+            doc["1000"][epoch][field]["wal"] += wal_shift
+        if k is not None:
+            scope = doc["100"][epoch]["selective"]
+            scope["error"]["max"] = error
+            for rnd in scope["rounds"]:
+                rnd["by_k"][str(k)].update(ordered=99, sets=matched)
+            scope.update(ordered=897, sets=600 + 3 * matched, near_tie_pages=3)
+
+    # Rebuild both checkpoints, the aggregate and every hash after each mutation.
+    folder, write, marker = receipts(tmp_path, monkeypatch, doc)
+    write("complete.json", marker)
+    if reason:
+        with pytest.raises(Rejected, match=reason):
+            audit.validate(doc, doc["code"])
+        with pytest.raises(Rejected, match=reason):
+            audit.audit_folder(folder)
+    else:
+        result = audit.validate(doc, doc["code"])
+        assert result["ordered"] == (10791 if k else 10800)
+        assert result["sets"] == 10800 - 9 * (100 - matched)
+        assert result == audit.audit_folder(folder)

@@ -191,9 +191,13 @@ def inspect_scope(data, n):
         fields(rnd, "by_k db_ms client_ms")
         fields(rnd["by_k"], map(str, KS))
         buckets = list(rnd["by_k"].values())
-        for v in buckets:
+        for k in KS:
+            v = rnd["by_k"][str(k)]
             fields(v, "ordered sets db client")
             require(integer(v["ordered"]) <= integer(v["sets"]) <= 100, "rank")
+            require(k != 1 or v["ordered"] == v["sets"], "singleton_order")
+            require(k < n or v["sets"] == 100, "full_coverage")
+            require(data["error"]["max"] > 0 or v["ordered"] == 100, "exact_order")
             ordered += v["ordered"]
             sets += v["sets"]
             statistics(v["db"], 100)
@@ -329,6 +333,10 @@ def validate(r, commit):
     )
     for n in (100, 1000):
         verify_stage(r[str(n)], n)
+    require(
+        r["1000"]["g1"]["before"]["wal"] >= r["100"]["rollback"]["storage"]["wal"],
+        "stage_wal",
+    )
     a, b, total = r["100"]["resource_window"], r["1000"]["resource_window"], r["resources"]
     for stats in (a, b, total):
         resources(stats, initial)
