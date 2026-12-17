@@ -221,7 +221,6 @@ def guarded_trial():
             report["initial"] = guard.initial
             with contextlib.redirect_stderr(captured):
                 qualify(guard, report, checkpoint, int(folder.name[:6], 16) * 10)
-        scan(captured.getvalue())
         require(
             report["primary"] == 10800
             and run("git", "rev-parse", "HEAD") == revision
@@ -233,6 +232,8 @@ def guarded_trial():
         raise
     finally:
         logging.getLogger().removeHandler(handler)
+        # Stopped runs must pass the same in-memory leakage check.
+        scan(captured.getvalue())
     report["status"] = "complete"
     data = json.dumps(report, sort_keys=True, allow_nan=False).encode()
     (folder / "aggregate.json").write_bytes(data)

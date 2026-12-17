@@ -8,7 +8,7 @@ from unittest.mock import patch
 import psycopg
 import pytest
 
-from experiments.pgvector import cli, host
+from experiments.pgvector import audit, cli, host
 from experiments.pgvector.contract import (
     PIN,
     PROFILE,
@@ -203,3 +203,33 @@ def test_statistics():
     assert summary(range(1, 101)) == dict(n=100, max=100, p50=50, p95=95, p99=99)
     with pytest.raises(Rejected):
         summary([math.inf])
+
+
+def test_stopped_statistics_require_ordered_finite_values():
+    sample = summary(range(1, 101))
+    audit.statistics(sample, 100)
+    for wrong in ({"n": 99}, {"p95": 1}, {"p50": math.nan}, {"max": math.inf}):
+        with pytest.raises(Rejected):
+            audit.statistics({**sample, **wrong}, 100)
+    with pytest.raises(Rejected):
+        audit.reconcile({"status": "complete"})
+
+
+def test_stopped_run_scans_driver_log(tmp_path, monkeypatch):
+    import logging
+    from contextlib import contextmanager
+
+    @contextmanager
+    def stopped(first):
+        logging.getLogger("psycopg").warning(CANARY)
+        raise Rejected("monitor")
+        yield
+
+    monkeypatch.setattr(cli, "OUTPUT", tmp_path)
+    monkeypatch.setattr(cli, "run", lambda *args: "")
+    monkeypatch.setattr(cli, "running", stopped)
+    monkeypatch.setattr(cli, "secret", lambda k: "local_value")
+    with pytest.raises(Rejected, match="log_leak"):
+        cli.guarded_trial()
+    assert len(list(tmp_path.glob("*/part-*.json"))) == 1
+    assert not list(tmp_path.glob("*/complete.json"))
