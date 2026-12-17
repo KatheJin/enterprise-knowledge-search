@@ -16,8 +16,8 @@ import uuid
 import psycopg
 
 from .contract import PIN, Rejected, require
-from .database import finish_pending, provision, verify_schema
-from .fixtures import FINGERPRINTS
+from .database import connect, finish_pending, provision, reader_pool, verify_schema
+from .fixtures import FINGERPRINTS, generate
 from .host import (
     HERE,
     IMAGE,
@@ -38,7 +38,7 @@ from .host import (
     secret,
     windows,
 )
-from .trial import CANARY, qualify
+from .trial import CANARY, negative, qualify
 
 IDFILE = PRIVATE / "identity.json"
 COMPLETE = PRIVATE / "initialized"
@@ -178,6 +178,17 @@ def recover():
     save_once(COMPLETE, record)
 
 
+def probe():
+    """Isolate the fault matrix. This cannot emit a qualification result."""
+    report = {"checks": {}}
+    with running(False) as (_, guard):
+        verify_schema()
+        _, edge = generate()
+        with reader_pool() as pool, connect("writer") as writer, connect("diagnostic") as diag:
+            negative(edge, guard, pool, writer, diag, report, int(uuid.uuid4().hex[:6], 16) * 10)
+    print(json.dumps(report))
+
+
 def guarded_trial():
     require(not run("git", "status", "--porcelain"), "dirty_tree")
     revision = run("git", "rev-parse", "HEAD")
@@ -243,6 +254,9 @@ def failure(exc):
         result["state"] = exc.sqlstate
         result["position"] = exc.diag.statement_position
         result["internal_position"] = exc.diag.internal_position
+        result["timeout"] = "statement timeout" in (exc.diag.message_primary or "")
+        lines = re.findall(r"line (\d+)", exc.diag.context or "")
+        result["function_lines"] = [int(x) for x in lines[:3]]
     return result
 
 
@@ -253,6 +267,7 @@ def main():
         "prepare": prepare,
         "initialize": initialize,
         "finish-pending": recover,
+        "probe": probe,
         "qualify": guarded_trial,
     }
     parser = argparse.ArgumentParser(description=__doc__)

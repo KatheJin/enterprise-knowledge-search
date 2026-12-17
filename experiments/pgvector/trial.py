@@ -81,6 +81,10 @@ class Trial:
     def op(self, statement, args=(), db=None):
         self.guard.check()
         with scope(db or self.writer, self.f.tenant) as c:
+            if statement.startswith("SELECT lab.publish("):
+                # Complete coverage and checksum passes must scan both full relations.
+                c.execute("SET LOCAL jit=off")
+                c.execute("SET LOCAL enable_nestloop=off")
             return c.execute(statement, args).fetchone()[0]
 
     def seed(self):
