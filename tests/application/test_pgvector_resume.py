@@ -211,6 +211,84 @@ def test_abnormal_worker_and_corruption():
             fixtures.decode(head + payload)
 
 
+def test_reader_start_failure_still_reaps(monkeypatch):
+    proc = Blocked()
+    monkeypatch.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        fixtures.collect(proc, lambda: None, time.monotonic() + 1)
+    assert proc.waited and proc.returncode == -1
+
+
+@pytest.mark.parametrize("fault", ["none", "early", "mixed", "stale", "epoch", "revived"])
+def test_reader_publisher_protocol(monkeypatch, fault):
+    """Exercise the event protocol against adversarial pages without a database."""
+    from contextlib import contextmanager, nullcontext
+
+    import psycopg
+
+    from experiments.pgvector import trial
+
+    state = {"epoch": 0, "pending": False, "allowed": []}
+
+    @contextmanager
+    def transaction():
+        yield
+        state.update(epoch=2, pending=False)
+
+    class Simulation:
+        def __init__(self, *args):
+            self.counts = args[-1]["checks"]
+
+        def seed(self):
+            pass
+
+        def build(self, g):
+            pass
+
+        def stage(self, g):
+            pass
+
+        def publish(self, g, back=False):
+            state["epoch"] = 3 if back else 1
+
+        def switch(self, g, db=None):
+            if g == 3:
+                if fault == "epoch":
+                    state["epoch"] += 1
+                raise psycopg.errors.RaiseException()
+            state["pending"] = True
+            return 2
+
+        def metrics(self):
+            return dict(epoch=state["epoch"], events=state["epoch"])
+
+        def policy(self, actor, mode, ids):
+            state["allowed"] = ids
+
+        def page(self, actor=1):
+            old = [(1, 1, 0.0), (2, 1, 1.0), (3, 1, 2.0)]
+            new = [(2, 1, 0.0), (3, 1, 1.0), (1, 1, 2.0)]
+            rows = new if state["epoch"] == 2 else old
+            if state["pending"]:
+                if fault == "early":
+                    rows = new
+                if fault == "mixed":
+                    rows = [old[0], new[1], old[2]]
+            elif fault == "stale" and state["epoch"] == 2:
+                rows = old
+            if actor == 2 and not (fault == "revived" and state["epoch"] == 3):
+                rows = [x for x in rows if x[0] in state["allowed"]]
+            return rows, 0, 0
+
+    monkeypatch.setattr(trial, "Trial", Simulation)
+    monkeypatch.setattr(trial, "connect", lambda _: nullcontext(Mock(transaction=transaction)))
+    report = {"checks": {}}
+    edge = Mock(docs=list(range(184)))
+    with nullcontext() if fault == "none" else pytest.raises(Rejected):
+        trial.publication_boundary(edge, Mock(), None, None, None, report, 1)
+    assert ("reader_publisher" in report["checks"]) == (fault == "none")
+
+
 def test_resume_only_reads(monkeypatch):
     observed = []
     for name in (

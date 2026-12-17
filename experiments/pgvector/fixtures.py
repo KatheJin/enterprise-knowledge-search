@@ -64,8 +64,8 @@ def collect(proc, check, deadline):
             done.set()
 
     thread = threading.Thread(target=reader, daemon=True)
-    thread.start()
     try:
+        thread.start()
         while True:
             check()
             left = deadline - time.monotonic()
@@ -80,7 +80,8 @@ def collect(proc, check, deadline):
         if proc.poll() is None:
             proc.kill()
         proc.wait(timeout=5)
-        thread.join(timeout=2)
+        if thread.ident is not None:
+            thread.join(timeout=2)
         require(not thread.is_alive() and proc.returncode is not None, "worker_reap")
         proc.stdout.close()
 
