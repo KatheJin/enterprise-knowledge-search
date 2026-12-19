@@ -4,7 +4,7 @@
 
 **020B-2B implementation, 2026-12-17.** [Stage A evidence and Stage B resource stop](../reports/pgvector-exact.md). The owner authorized a single retained cluster and synthetic fixtures exclusively in identity-verified `eks_vector_lab`. The existing application provisioner stays restricted to `eks_test`. The [existing authority](../security/threat-model.md) and [independent generation rules](index-lifecycle.md) remain in force. Production topology remains open.
 
-**020B-2D.3A preflight under review.** [Linux CI platform boundary and acceptance gates](pgvector-linux-ci.md) covers a separate, disposable hosted instance. Only offline tests have run. The retained Windows lab, its local resource policy, its partial results and its commands remain independent. The isolation table below describes the local lab. Both full qualifications remain **PENDING**.
+**020B-2D.4 under review.** The [hosted preflight](../reports/pgvector-preflight.md) passed. The [disposable Linux database path](pgvector-linux-ci.md) has only offline evidence. The retained Windows lab, its local resource policy, its partial results and its commands remain independent. The isolation table below describes the local lab. Both full qualifications remain **PENDING**.
 
 ### Implemented controls and refinements
 
