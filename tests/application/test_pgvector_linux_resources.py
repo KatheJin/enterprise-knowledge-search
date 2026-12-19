@@ -1,5 +1,7 @@
 """Pure Linux measurements, replay and guarded transaction tests."""
 
+import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -205,6 +207,8 @@ def transition(monkeypatch, late=4352):
 
     monkeypatch.setattr(lr, "measure", read)
     guard._take("prepare")
+    guard.thread = Mock()
+    guard.thread.is_alive.return_value = True
     guard.admit()
     assert time.sleep.call_count == 30
     guard.attach(7, "a" * 64)
@@ -258,3 +262,101 @@ def test_failed_sample_stale_and_oom(monkeypatch):
     with pytest.raises(Rejected):
         guard.check()
     assert guard.failed.is_set()
+
+
+@pytest.mark.parametrize(
+    "fault", ["none", "requested", "exited", "missing", "during_sample", "during_budget"]
+)
+def test_live_sampler_at_seed(monkeypatch, fault):
+    guard = lr.Guard(Mock())
+    release = threading.Event()
+    if fault == "requested":
+        monkeypatch.setattr(guard, "loop", lambda: release.wait(5))
+
+    def measure(mode, *_):
+        if fault == "during_sample" and mode == "enter":
+            guard.stop.set()
+        return tick(len(guard.rows), mode)
+
+    monkeypatch.setattr(lr, "measure", measure)
+    monkeypatch.setattr(
+        lr, "time", SimpleNamespace(monotonic_ns=lambda: guard.rows[-1]["ns"], sleep=Mock())
+    )
+    monkeypatch.setattr(trial, "proof", lambda *_: "generated")
+    scope = Mock(return_value=nullcontext())
+    monkeypatch.setattr(trial, "scope", scope)
+    writer = Mock()
+    task = trial.Trial(
+        trial.Fixture(1000, 2, 1),
+        Mock(queries=["synthetic"]),
+        guard,
+        None,
+        writer,
+        None,
+        {"checks": {}},
+    )
+    with (
+        nullcontext() if fault == "none" else pytest.raises(Rejected, match="stale_or_failed"),
+        guard,
+    ):
+        guard.admit()
+        guard.attach(7, "a" * 64)
+        guard.checkpoint_snapshot()
+        worker = guard.thread
+        try:
+            if fault == "requested":
+                guard.stop.set()
+                assert worker.is_alive()
+            elif fault == "exited":
+                guard.stop.set()
+                worker.join(2)
+                assert not worker.is_alive()
+            elif fault == "missing":
+                guard.thread = None
+            elif fault == "during_budget":
+                budget = guard.ledger.budget
+
+                def interrupt(growth):
+                    result = budget(growth)
+                    guard.stop.set()
+                    return result
+
+                monkeypatch.setattr(guard.ledger, "budget", interrupt)
+            assert not guard.failed.is_set()
+            task.seed({"g2": {"relation_delta": 0}})
+        finally:
+            guard.thread = worker
+            release.set()
+            if fault != "none":
+                assert (scope.call_count, writer.execute.call_count) == (0, 0)
+    if fault == "none":
+        assert guard.decision["allowed"] and guard.split
+        assert (scope.call_count, writer.execute.call_count) == (1, 1)
+        assert guard.snapshot()[1][-1]["mode"] == "active"
+        assert not worker.is_alive()
+    else:
+        assert guard.failed.is_set() and guard.split is None
+        guard.rows[-1]["available_kib"] = 8192 * 1024
+        with pytest.raises(Rejected):
+            task.seed({"g2": {"relation_delta": 0}})
+        scope.assert_not_called()
+        writer.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("boundary", ["admit", "attach", "checkpoint"])
+def test_stopped_sampler_blocks_foreground(monkeypatch, boundary):
+    guard = lr.Guard(Mock())
+    monkeypatch.setattr(lr, "measure", lambda mode, *_: tick(len(guard.rows), mode))
+    monkeypatch.setattr(
+        lr, "time", SimpleNamespace(monotonic_ns=lambda: guard.rows[-1]["ns"], sleep=Mock())
+    )
+    with pytest.raises(Rejected, match="stale_or_failed"), guard:
+        if boundary == "admit":
+            guard.stop.set()
+        guard.admit()
+        if boundary == "attach":
+            guard.stop.set()
+        guard.attach(7, "a" * 64)
+        guard.stop.set()
+        guard.checkpoint_snapshot()
+    assert guard.failed.is_set() and guard.split is None

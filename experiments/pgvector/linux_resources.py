@@ -320,28 +320,34 @@ class Guard:
             self.failed.set()
             raise
 
+    def _foreground(self, mode):
+        # Only startup, the sampler itself and the final observation use _take directly.
+        self.check()
+        self._take(mode)
+        self.check()
+
     def admit(self, before_m0=None):
         with self.lock:
             for i in range(31):
                 if i:
                     time.sleep(1)
-                self._take("stable")
+                self._foreground("stable")
             if before_m0 is not None:
                 before_m0()
-            self._take("m0")
+            self._foreground("m0")
             self.mode = "boot"
 
     def attach(self, pid, cid):
         with self.lock:
             require(self.mode == "boot" and self.db is None, "attach")
-            self._take("boot")
+            self._foreground("boot")
             self.db = (pid, cid)
             self.mode = "active"
-            self._take("active")
+            self._foreground("active")
 
     def checkpoint_snapshot(self):
         with self.lock:
-            self._take("estimate")
+            self._foreground("estimate")
             return self.snapshot()
 
     def snapshot(self):
@@ -359,10 +365,12 @@ class Guard:
                     self.split is None and any(r["mode"] == "estimate" for r in self.rows),
                     "stage_replay",
                 )
-                self._take("enter")
-                self.decision = self.ledger.budget(growth)
-                require(self.decision["allowed"], "stage_b_budget")
+                self._foreground("enter")
+                decision = self.ledger.budget(growth)
                 total, stage, _ = self.snapshot()
+                self.check()
+                self.decision = decision
+                require(decision["allowed"], "stage_b_budget")
                 self.split = len(self.rows)
                 return total, stage, self.decision
             except BaseException:
