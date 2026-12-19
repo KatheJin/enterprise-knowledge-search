@@ -35,5 +35,8 @@ dsid_*.txt
 pgdata/
 .eks-secrets/
 .eks-bindings/
+.eks-vector-lab-secrets/
+.eks-vector-lab-local/
+experiments/pgvector/*.local.*
 .coverage
 htmlcov/
