@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from experiments.pgvector import database, host, trial
+from experiments.pgvector import database, host, linux_inspect, trial
 from experiments.pgvector import linux_ci as ci
 from experiments.pgvector import linux_engine as engine
 from experiments.pgvector.contract import Rejected
@@ -22,6 +22,8 @@ T1 = "2026-01-01T01:00:01Z"
 @pytest.fixture
 def run(monkeypatch, tmp_path):
     fake = SimpleNamespace(root=tmp_path, nonce="c" * 32)
+    monkeypatch.setattr(linux_inspect, "current", lambda: fake)
+    monkeypatch.setattr(linux_inspect, "secret", lambda key: "synthetic-secret-" + key)
     monkeypatch.setattr(engine, "current", lambda: fake)
     monkeypatch.setattr(engine, "secret", lambda key: "synthetic-secret-" + key)
     return fake
@@ -30,7 +32,9 @@ def run(monkeypatch, tmp_path):
 def compose(run):
     name = engine.project()
     label = {"eks.lab.instance": engine.secret("instance")}
-    command = engine.source().decode().split("    command:\n")[1].split("    healthcheck:")[0]
+    command = (
+        linux_inspect.source().decode().split("    command:\n")[1].split("    healthcheck:")[0]
+    )
     service = dict(
         image=host.IMAGE,
         platform="linux/amd64",
@@ -73,10 +77,10 @@ def compose(run):
     "drift", ["network", "volume", "target", "port", "image", "label", "cpu", "log", "secret"]
 )
 def test_config(run, drift):
-    raw = engine.source()
+    raw = linux_inspect.source()
     assert host.PROJECT.encode() not in raw and b"../" not in raw and b"./secrets/bootstrap" in raw
     doc = compose(run)
-    svc = engine.config(doc)
+    svc = linux_inspect.config(doc)
     if drift == "network":
         doc["networks"]["database"]["external"] = True
     elif drift == "volume":
@@ -96,7 +100,7 @@ def test_config(run, drift):
     else:
         doc["secrets"]["bootstrap"]["file"] = "unexpected"
     with pytest.raises(Rejected):
-        engine.config(doc)
+        linux_inspect.config(doc)
 
 
 def test_api_and_headroom(monkeypatch):

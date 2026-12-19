@@ -85,8 +85,12 @@ class LinuxRun:
         return value.decode("ascii")
 
     def worker(self):
+        return self.interpreter("math")
+
+    def interpreter(self, name):
+        require(name in ("math", "client"), "environment")
         private(self.root, True)
-        venv = self.root / "math"
+        venv = self.root / name
         exe = venv / "bin" / "python"
         require(
             exe.resolve(strict=True) == exe

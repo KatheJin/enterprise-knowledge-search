@@ -17,6 +17,7 @@ TTL = 12 * SECOND
 CG = Path("/sys/fs/cgroup")
 PROC = Path("/proc")
 POLICY = "linux-ci-v1"
+CAPACITY_SAMPLES = ("m0", "estimate", "enter", "precheck", "preflight")
 
 
 def uint(value):
@@ -109,7 +110,7 @@ def disks():
 
 def measure(mode, engine, db):
     start = time.monotonic_ns()
-    capacity = engine() if mode in ("m0", "estimate", "enter") else None
+    capacity = engine() if mode in CAPACITY_SAMPLES else None
     container = charge(*db) if db else None
     mounts, free = disks()
     vm = values(PROC / "vmstat")
@@ -138,7 +139,8 @@ def margin(byte_count):
 class Ledger:
     """The sampler and the independent audit apply the same rules to raw observations."""
 
-    def __init__(self):
+    def __init__(self, *, preflight=False):
+        self.preflight = preflight
         self.last = self.m0 = self.db = self.stable_at = None
         self.count = self.streak = self.peak = 0
         self.mode = "prepare"
@@ -172,7 +174,18 @@ class Ledger:
             self.low[dev] = min(self.low[dev], uint(val))
         self.growth = sum(self.initial[d] - self.low[d] for d in free)
         require(min(free.values()) >= 4 * GIB and self.growth <= 4 * GIB, "disk_runtime")
-        if mode == "stable":
+        if self.preflight:
+            require(mode in ("prepare", "precheck", "stable", "preflight"), "preflight_only")
+        else:
+            require(mode not in ("precheck", "preflight"), "qualification_only")
+        if mode == "precheck":
+            require(self.mode == "prepare" and avail >= 4352, "precheck")
+        elif mode == "preflight":
+            require(
+                self.mode in ("stable", "preflight") and self.count == 31 and avail >= 4352,
+                "final_preflight",
+            )
+        elif mode == "stable":
             require(self.mode in ("prepare", "stable") and avail >= 4352, "stability")
             if self.count:
                 require(SECOND <= t - self.stable_at <= 3 * SECOND, "cadence")
@@ -189,7 +202,7 @@ class Ledger:
             self.minimum = min(self.minimum, avail)
             require(mode in ("boot", "active", "estimate", "enter"), "phase")
         self.headroom = None
-        if mode in ("m0", "estimate", "enter"):
+        if mode in CAPACITY_SAMPLES:
             capacity = row["docker"]
             keys(capacity, "total_bytes used_bytes")
             self.headroom = (uint(capacity["total_bytes"]) - uint(capacity["used_bytes"])) // MIB
@@ -232,7 +245,8 @@ class Ledger:
             self.db = db
         else:
             require(db is None and self.db is None, "missing_charge")
-        self.mode, self.last, self.available = mode, row, avail
+        self.mode = "prepare" if mode == "precheck" else mode
+        self.last, self.available = row, avail
 
     def budget(self, delta):
         require(self.mode in ("estimate", "enter"), "budget_sample")
@@ -280,11 +294,11 @@ def replay(rows):
 class Guard:
     """One job, one in-memory baseline. No resume or baseline replacement."""
 
-    def __init__(self, engine):
+    def __init__(self, engine, *, preflight=False):
         self.engine = engine
         self.db = self.split = self.decision = None
         self.rows = []
-        self.ledger = Ledger()
+        self.ledger = Ledger(preflight=preflight)
         self.lock = threading.RLock()
         self.failed = threading.Event()
         self.stop = threading.Event()
@@ -326,12 +340,29 @@ class Guard:
         self._take(mode)
         self.check()
 
+    def _stability(self):
+        for i in range(31):
+            if i:
+                time.sleep(1)
+            self._foreground("stable")
+
+    def before_install(self):
+        with self.lock:
+            self._foreground("precheck")
+
+    def finish_preflight(self):
+        with self.lock:
+            require(
+                self.ledger.preflight and any(r["mode"] == "precheck" for r in self.rows),
+                "precheck",
+            )
+            self._stability()
+            self._foreground("preflight")
+            self.mode = "preflight"
+
     def admit(self, before_m0=None):
         with self.lock:
-            for i in range(31):
-                if i:
-                    time.sleep(1)
-                self._foreground("stable")
+            self._stability()
             if before_m0 is not None:
                 before_m0()
             self._foreground("m0")

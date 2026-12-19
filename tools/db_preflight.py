@@ -7,8 +7,6 @@ import subprocess
 import sys
 from ipaddress import IPv4Address, IPv4Network, ip_network
 
-from eks.settings import read_secret
-
 PROJECT = "eks-foundation"
 VOLUME = f"{PROJECT}_pgdata"
 NETWORK = f"{PROJECT}_database"
@@ -120,6 +118,8 @@ def check_empty_volume(image: str) -> None:
 
 
 def main():
+    from eks.settings import read_secret
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resume-empty-volume", action="store_true")
     args = parser.parse_args()

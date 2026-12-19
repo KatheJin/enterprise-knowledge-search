@@ -54,6 +54,10 @@ def server_version(value):
 
 
 def probe(read):
+    return server_details(read)[:2]
+
+
+def server_details(read):
     server = json.loads(read("version", "--format", "{{json .Server}}"))
     require(type(server) is dict, "engine_version")
     release = server_version(server.get("Version"))
@@ -69,4 +73,9 @@ def probe(read):
     )
     info = read("info", "--format", "{{.DockerRootDir}} {{.CgroupVersion}}")
     require(info == "/var/lib/docker 2", "engine_storage")
-    return release, read("compose", "version", "--short").removeprefix("v")
+    return (
+        release,
+        read("compose", "version", "--short").removeprefix("v"),
+        server["MinAPIVersion"],
+        server["ApiVersion"],
+    )
