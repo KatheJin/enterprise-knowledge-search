@@ -1,5 +1,6 @@
 """Explicit per-run binding. Never discover credentials or a worker on PATH."""
 
+import filecmp
 import hashlib
 import os
 import re
@@ -34,6 +35,11 @@ def private(path, directory=False):
         ),
         "private_file",
     )
+
+
+def owned(path):
+    entry = path.stat()
+    require(entry.st_uid == os.getuid() and not entry.st_mode & 0o022, "environment_owner")
 
 
 @dataclass(frozen=True)
@@ -91,22 +97,31 @@ class LinuxRun:
         require(name in ("math", "client"), "environment")
         private(self.root, True)
         venv = self.root / name
+        private(venv, True)
         exe = venv / "bin" / "python"
+        cfg = venv / "pyvenv.cfg"
         require(
             exe.resolve(strict=True) == exe
             and exe.is_file()
             and os.access(exe, os.X_OK)
-            and exe.stat().st_uid == os.getuid()
-            and not exe.stat().st_mode & 0o022
-            and (venv / "pyvenv.cfg").is_file()
-            and (venv / "pyvenv.cfg").resolve() == venv / "pyvenv.cfg",
-            "math_environment",
+            and filecmp.cmp(exe, sys.executable, shallow=False)
+            and cfg.is_file()
+            and cfg.resolve() == cfg,
+            "environment_path",
         )
-        settings = (venv / "pyvenv.cfg").read_text(encoding="utf8").splitlines()
+        for path in (exe.parent, exe, cfg):
+            owned(path)
+        settings = {}
+        for line in cfg.read_text(encoding="utf8").splitlines():
+            key, sep, value = line.partition("=")
+            key = key.strip().lower()
+            require(sep and key not in settings, "environment_config")
+            settings[key] = value.strip()
         require(
-            "include-system-site-packages = false" in settings
-            and any(line.startswith("version = 3.12.") for line in settings),
-            "isolated_math",
+            settings["include-system-site-packages"] == "false"
+            and sys.version_info[:2] == (3, 12)
+            and settings["version"] == ".".join(map(str, sys.version_info[:3])),
+            "isolated_environment",
         )
         return exe
 

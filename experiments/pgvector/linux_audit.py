@@ -11,9 +11,9 @@ from pathlib import Path
 from . import audit
 from .audit import fields, parse, same
 from .contract import PIN, require
-from .database import REV, schema_hash
 from .fixtures import FINGERPRINTS
 from .host import IMAGE
+from .lab_schema import REV, schema_hash
 from .linux_ci import job_check
 from .linux_docker import server_version
 from .linux_resources import POLICY, replay
@@ -208,16 +208,36 @@ def audit_folder(folder, expected, seal):
     first, second, doc = map(parse, data[:3])
     same(second, {**doc, "status": "stopped"})
     validate(doc, first, expected)
-    return result(expected, seal)
+    return result(expected, seal, observed_counts(doc))
 
 
-def result(expected, seal):
+def observed_counts(doc):
+    """Recover the public counters from the validated observations, including each size."""
+    totals = dict(primary=0, candidates=0, distances=0)
+    for size, distances in (("100", 39900), ("1000", 399900)):
+        scopes = [doc[size][e][s] for e in audit.EPOCHS for s in audit.SCOPES]
+        measured = dict(
+            primary=sum(r["db_ms"]["n"] for scope in scopes for r in scope["rounds"]),
+            candidates=sum(scope["error"]["n"] // scope["eligible"] for scope in scopes),
+            distances=sum(scope["error"]["n"] for scope in scopes),
+        )
+        same(measured, dict(primary=5400, candidates=600, distances=distances))
+        for key in totals:
+            totals[key] += measured[key]
+    same(totals["primary"], doc["primary"])
+    for key in ("diagnostics", "row_roundtrips"):
+        totals[key] = doc["checks"][key]
+    same(totals, COUNTS)
+    return totals
+
+
+def result(expected, seal, counts):
     return dict(
         format=3,
         verdict="verified",
         context_sha256=digest(encode(expected)),
         receipt=seal,
-        counts=COUNTS,
+        counts=counts,
     )
 
 
@@ -228,7 +248,7 @@ def independent(folder, expected, seal):
         "from experiments.pgvector.linux_audit import child;sys.exit(child())"
     )
     proc = subprocess.run(
-        [sys.executable, "-I", "-B", "-c", code, str(ROOT)],
+        [sys.executable, "-I", "-B", "-S", "-c", code, str(ROOT)],
         cwd=ROOT,
         env={k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ},
         input=encode([str(folder), expected, seal]),
@@ -236,14 +256,28 @@ def independent(folder, expected, seal):
         timeout=30,
     )
     require(
-        proc.returncode == 0 and not proc.stderr and proc.stdout == encode(result(expected, seal)),
+        proc.returncode == 0
+        and not proc.stderr
+        and proc.stdout == encode(result(expected, seal, COUNTS)),
         "offline_audit",
     )
-    return {"qualification": "linux-ci-functional", "result": "PASS", **COUNTS}
+    return {
+        "qualification": "linux-ci-functional",
+        "result": "PASS",
+        **parse(proc.stdout)["counts"],
+    }
 
 
 def child():
     try:
+        require(
+            sys.flags.isolated
+            and sys.flags.no_site
+            and sys.dont_write_bytecode
+            and sys.implementation.name == "cpython"
+            and sys.version_info[:2] == (3, 12),
+            "audit_interpreter",
+        )
         folder, expected, seal = parse(sys.stdin.buffer.read())
         sys.stdout.buffer.write(encode(audit_folder(Path(folder), expected, seal)))
     except BaseException:

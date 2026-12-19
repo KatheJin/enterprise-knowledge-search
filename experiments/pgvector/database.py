@@ -11,10 +11,9 @@ from psycopg import sql
 from sqlalchemy.pool import QueuePool
 
 from .contract import require
-from .session import HERE, ROLES, secret
+from .lab_schema import DDL, REV, schema_hash
+from .session import ROLES, secret
 
-REV = "lab_0001"
-DDL = HERE / (REV + ".sql")
 DB = "eks_vector_lab"
 
 
@@ -37,10 +36,6 @@ def verifier(password):
 
 def marker():
     return hashlib.sha256(secret("marker").encode()).digest()
-
-
-def schema_hash():
-    return hashlib.sha256(DDL.read_text(encoding="utf8").encode()).digest()
 
 
 def connect(role, initial=False):
