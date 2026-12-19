@@ -9,16 +9,15 @@ import sys
 from pathlib import Path
 
 from . import audit
-from .audit import fields, integer, parse, same
+from .audit import fields, parse, same
 from .contract import PIN, require
 from .database import REV, schema_hash
 from .fixtures import FINGERPRINTS
 from .host import IMAGE
+from .linux_ci import job_check
 from .linux_resources import POLICY, replay
 from .session import ROOT
 
-REPOSITORY = "KatheJin/enterprise-knowledge-search"
-BRANCH = "codex/pgvector-exact-qualification"
 EXIT = {
     **audit.EXIT,
     "start_http": 204,
@@ -41,20 +40,7 @@ def encode(data):
     return json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":")).encode("ascii")
 
 
-def job_check(job):
-    fields(job, "repository pr branch base_ref head base workflow_sha run_id attempt")
-    same(
-        [job["repository"], job["pr"], job["branch"], job["base_ref"], job["attempt"]],
-        [REPOSITORY, 17, BRANCH, "main", 1],
-    )
-    require(
-        integer(job["run_id"]) > 0
-        and all(re.fullmatch("[a-f0-9]{40}", job[k]) for k in ("head", "base", "workflow_sha")),
-        "job",
-    )
-
-
-def identity(job, nonce, baseline, instance, versions):
+def identity(job, nonce, baseline, instance, versions, volume_device):
     job_check(job)
     fields(versions, "python docker compose")
     require(
@@ -72,7 +58,8 @@ def identity(job, nonce, baseline, instance, versions):
         for name in ("requirements.lock", "requirements-embedding-math.lock")
     }
     return dict(
-        job=job,
+        job=job.copy(),
+        volume_device=volume_device,
         nonce=nonce,
         baseline=baseline,
         instance=instance,
@@ -97,7 +84,7 @@ def identity(job, nonce, baseline, instance, versions):
 def header(expected):
     return dict(
         format=3,
-        context=expected,
+        context=parse(encode(expected)),
         run=expected["nonce"],
         code=expected["job"]["head"],
         image=IMAGE,
@@ -109,7 +96,12 @@ def header(expected):
 def validate(doc, first, expected):
     same(
         expected,
-        identity(*(expected[k] for k in ("job", "nonce", "baseline", "instance", "versions"))),
+        identity(
+            *(
+                expected[k]
+                for k in ("job", "nonce", "baseline", "instance", "versions", "volume_device")
+            )
+        ),
     )
     base = header(expected)
     fields(
@@ -141,11 +133,13 @@ def validate(doc, first, expected):
     same(a, doc["admission_snapshot"])
     same(rows, a + b)
     same(digest(encode(rows[0])), expected["baseline"])
+    same(rows[0]["mounts"]["docker"], expected["volume_device"])
     modes = [r["mode"] for r in rows]
     require(
         modes.count("estimate") == modes.count("enter") == 1
         and a[-1]["mode"] == "enter"
         and all(r["mode"] == "active" for r in b)
+        and "boot" in modes
         and "active" in modes[: modes.index("estimate")],
         "transition",
     )

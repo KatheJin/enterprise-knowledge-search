@@ -1,5 +1,6 @@
 """Hosted Linux policy v1. No application imports before the disk baseline."""
 
+import copy
 import os
 import re
 import threading
@@ -161,6 +162,7 @@ class Ledger:
         else:
             old = self.last
             require(0 < t - old["ns"] < TTL and self.mounts == mounts, "stale_or_mount")
+            require([p[0] for p in old["levels"]] == [p[0] for p in row["levels"]], "host_limits")
             require(row["oom"] == old["oom"], "host_oom")
             require(all(row[k] >= old[k] for k in ("swap_in", "swap_out")), "counter_reset")
             paging = any(row[k] > old[k] for k in ("swap_in", "swap_out"))
@@ -310,18 +312,21 @@ class Guard:
             self.failed.set()
             raise
 
-    def admit(self):
+    def admit(self, before_m0=None):
         with self.lock:
             for i in range(31):
                 if i:
                     time.sleep(1)
                 self._take("stable")
+            if before_m0 is not None:
+                before_m0()
             self._take("m0")
             self.mode = "boot"
 
     def attach(self, pid, cid):
         with self.lock:
             require(self.mode == "boot" and self.db is None, "attach")
+            self._take("boot")
             self.db = (pid, cid)
             self.mode = "active"
             self._take("active")
@@ -369,6 +374,7 @@ class Guard:
         from contextvars import copy_context
 
         self._take("prepare")
+        self.baseline = copy.deepcopy(self.rows[0])
         self.thread = threading.Thread(target=copy_context().run, args=(self.loop,), daemon=True)
         self.thread.start()
         return self

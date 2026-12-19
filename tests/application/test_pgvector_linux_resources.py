@@ -207,7 +207,6 @@ def transition(monkeypatch, late=4352):
     guard._take("prepare")
     guard.admit()
     assert time.sleep.call_count == 30
-    guard._take("boot")
     guard.attach(7, "a" * 64)
     total, stage, failed = guard.checkpoint_snapshot()
     assert total == stage and not failed and guard.estimate(total, 0)["allowed"]

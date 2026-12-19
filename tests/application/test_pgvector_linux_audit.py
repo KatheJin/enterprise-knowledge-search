@@ -8,7 +8,7 @@ import pytest
 from test_pgvector_linux_resources import rows
 from test_pgvector_resume import synthetic
 
-from experiments.pgvector import audit
+from experiments.pgvector import audit, linux_ci
 from experiments.pgvector import linux_audit as la
 from experiments.pgvector.contract import Rejected
 from experiments.pgvector.linux_resources import replay
@@ -16,9 +16,9 @@ from experiments.pgvector.linux_resources import replay
 
 def context():
     job = dict(
-        repository=la.REPOSITORY,
+        repository=linux_ci.REPOSITORY,
         pr=17,
-        branch=la.BRANCH,
+        branch=linux_ci.BRANCH,
         base_ref="main",
         head="1" * 40,
         base="2" * 40,
@@ -27,7 +27,7 @@ def context():
         attempt=1,
     )
     versions = dict(python="3.12.9", docker="28.1.0", compose="2.36.0")
-    return la.identity(job, "a" * 32, la.digest(la.encode(rows()[0])), "b" * 64, versions)
+    return la.identity(job, "a" * 32, la.digest(la.encode(rows()[0])), "b" * 64, versions, "2")
 
 
 def example():
@@ -117,6 +117,7 @@ def test_exit_zero_is_insufficient(monkeypatch):
         ("context.instance", "c" * 64),
         ("context.versions", {}),
         ("context.schema", "lab_0002"),
+        ("context.volume_device", "1"),
         ("image", "floating"),
         ("inputs", []),
         ("profile", "other"),

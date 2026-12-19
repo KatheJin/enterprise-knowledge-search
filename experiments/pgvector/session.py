@@ -98,6 +98,12 @@ class LinuxRun:
             and (venv / "pyvenv.cfg").resolve() == venv / "pyvenv.cfg",
             "math_environment",
         )
+        settings = (venv / "pyvenv.cfg").read_text(encoding="utf8").splitlines()
+        require(
+            "include-system-site-packages = false" in settings
+            and any(line.startswith("version = 3.12.") for line in settings),
+            "isolated_math",
+        )
         return exe
 
 
