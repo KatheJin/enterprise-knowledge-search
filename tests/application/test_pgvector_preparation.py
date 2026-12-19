@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from test_pgvector_linux_resources import tick
 
-from experiments.pgvector import fixtures
+from experiments.pgvector import fixtures, preflight
 from experiments.pgvector import linux_ci as ci
 from experiments.pgvector import linux_engine as engine
 from experiments.pgvector import linux_resources as lr
@@ -29,17 +29,18 @@ def pipeline(monkeypatch, tmp_path):
 
     run = Mock(root=tmp_path)
     calls = Mock()
-    calls.create.return_value = {"container": "a" * 64}
+    calls.create.return_value = {
+        "container": "a" * 64,
+        "engine": ("28.0.0", "2.38.2", "1.24", "1.47"),
+        "socket": (1, 2),
+    }
     monkeypatch.setattr(ci, "current", lambda: run)
     monkeypatch.setattr(ci, "runner", Mock())
-    monkeypatch.setattr(
-        ci,
-        "importlib",
-        SimpleNamespace(
-            util=SimpleNamespace(find_spec=lambda _: None),
-            metadata=SimpleNamespace(version=lambda k: "2.0.59" if k == "SQLAlchemy" else "3.3.10"),
-        ),
-    )
+    monkeypatch.setattr(ci.linux_client, "clean", Mock())
+    monkeypatch.setattr(ci.linux_client, "bind_client", Mock())
+    monkeypatch.setattr(ci.linux_docker, "endpoint", lambda: (1, 2))
+    monkeypatch.setattr(preflight, "install", lambda check: calls.prepare(tmp_path, check))
+    monkeypatch.setattr(engine, "acquire", calls.acquire)
     monkeypatch.setattr(ci.linux_docker, "command", command)
     monkeypatch.setattr(engine, "command", command)
     monkeypatch.setattr(engine, "create", calls.create)
@@ -47,13 +48,21 @@ def pipeline(monkeypatch, tmp_path):
     monkeypatch.setattr(fixtures, "generate", calls.worker)
     ticks = count(1)
     guard = lr.Guard(Mock())
-    monkeypatch.setattr(lr, "measure", lambda mode, *_: tick(next(ticks), mode))
+
+    def read(mode, *_):
+        row = tick(next(ticks), mode)
+        if mode == "precheck":
+            row["docker"] = dict(total_bytes=2048 * lr.MIB, used_bytes=0)
+        return row
+
+    monkeypatch.setattr(lr, "measure", read)
     monkeypatch.setattr(lr, "time", SimpleNamespace(monotonic_ns=lambda: guard.rows[-1]["ns"]))
     return SimpleNamespace(guard=guard, calls=calls, server=server, root=tmp_path)
 
 
 def proceed(p):
-    start, record, _ = ci.perform({}, p.calls.prepare, p.guard)
+    p.calls.create.return_value["engine"] = (p.server.get("Version"), "2.38.2", "1.24", "1.47")
+    start, record, _ = ci.perform({}, p.calls.approve, p.guard)
     start.boot(record, p.guard)
 
 
@@ -195,6 +204,9 @@ def test_normal_order(pipeline, release):
         "first",
         "second",
         "worker",
+        "approve",
+        "acquire",
+        "approve",
         "create",
         "boot",
     ]

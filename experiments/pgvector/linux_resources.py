@@ -177,7 +177,7 @@ class Ledger:
         if self.preflight:
             require(mode in ("prepare", "precheck", "stable", "preflight"), "preflight_only")
         else:
-            require(mode not in ("precheck", "preflight"), "qualification_only")
+            require(mode != "preflight", "qualification_only")
         if mode == "precheck":
             require(self.mode == "prepare" and avail >= 4352, "precheck")
         elif mode == "preflight":
@@ -191,9 +191,10 @@ class Ledger:
                 require(SECOND <= t - self.stable_at <= 3 * SECOND, "cadence")
             self.count += 1
             self.stable_at = t
-        elif mode == "m0":
-            require(self.mode == "stable" and self.count == 31 and avail >= 4352, "admission")
-            self.m0 = self.high = self.minimum = avail
+        elif mode in ("ready", "m0"):
+            require(
+                self.mode in ("stable", "ready") and self.count == 31 and avail >= 4352, "admission"
+            )
         elif mode == "prepare":
             require(self.mode == "prepare", "baseline_reset")
         else:
@@ -201,6 +202,8 @@ class Ledger:
             self.high = max(self.high, avail)
             self.minimum = min(self.minimum, avail)
             require(mode in ("boot", "active", "estimate", "enter"), "phase")
+        if mode == "m0":
+            self.m0 = self.high = self.minimum = avail
         self.headroom = None
         if mode in CAPACITY_SAMPLES:
             capacity = row["docker"]
@@ -363,8 +366,11 @@ class Guard:
     def admit(self, before_m0=None):
         with self.lock:
             self._stability()
-            if before_m0 is not None:
-                before_m0()
+            self.mode = "ready"
+        # Keep sampling during remote approval and stopped-instance inspection.
+        if before_m0 is not None:
+            before_m0()
+        with self.lock:
             self._foreground("m0")
             self.mode = "boot"
 

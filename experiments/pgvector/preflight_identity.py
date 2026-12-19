@@ -7,6 +7,7 @@ import platform
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from .contract import require
 from .linux_ci import BRANCH, REPOSITORY, runner
@@ -21,6 +22,22 @@ NAME = "Linux Runner Preflight"
 WORKFLOW = ".github/workflows/pgvector-preflight.yml"
 ENTRY = "experiments/pgvector/preflight.py"
 REF = "refs/pull/17/merge"
+
+
+class Workflow(NamedTuple):
+    name: str
+    path: str
+    entry: str
+    prefix: str
+
+
+PREFLIGHT = Workflow(NAME, WORKFLOW, ENTRY, "pf")
+FUNCTIONAL = Workflow(
+    "Linux pgvector Functional Qualification",
+    ".github/workflows/pgvector-functional.yml",
+    "experiments/pgvector/functional.py",
+    "qf",
+)
 
 
 def number(value, expected):
@@ -49,7 +66,7 @@ def pull(pr, head):
         require(pr[key]["ref"] == ref and pr[key]["sha"] == sha, "revision")
 
 
-def context(event, env):
+def context(event, env, policy=PREFLIGHT):
     repository(event["repository"])
     owner(event["sender"])
     number(event["number"], 17)
@@ -66,7 +83,9 @@ def context(event, env):
     pull(event["pull_request"], head)
     label = event["label"]
     require(
-        label["name"] == f"pf-{NUMBER}-{head}" and type(label["id"]) is int and label["id"] > 0,
+        label["name"] == f"{policy.prefix}-{NUMBER}-{head}"
+        and type(label["id"]) is int
+        and label["id"] > 0,
         "approval",
     )
     expected = dict(
@@ -77,8 +96,8 @@ def context(event, env):
         GITHUB_ACTOR=OWNER,
         GITHUB_ACTOR_ID=str(OWNER_ID),
         GITHUB_REF=REF,
-        GITHUB_WORKFLOW=NAME,
-        GITHUB_WORKFLOW_REF=f"{REPOSITORY}/{WORKFLOW}@{REF}",
+        GITHUB_WORKFLOW=policy.name,
+        GITHUB_WORKFLOW_REF=f"{REPOSITORY}/{policy.path}@{REF}",
         GITHUB_RUN_NUMBER=str(NUMBER),
         GITHUB_RUN_ATTEMPT="1",
         GITHUB_EVENT_NAME="pull_request",
@@ -110,7 +129,7 @@ def context(event, env):
     return dict(job=job, merge=merge, label_id=label["id"], image=env["ImageVersion"])
 
 
-def local():
+def local(policy=PREFLIGHT):
     require(
         sys.implementation.name == "cpython"
         and sys.flags.isolated
@@ -126,7 +145,7 @@ def local():
         path == TEMP / "_github_workflow" / "event.json" and path.resolve(strict=True) == path,
         "event_path",
     )
-    state = context(json.loads(path.read_bytes()), os.environ)
+    state = context(json.loads(path.read_bytes()), os.environ, policy)
     runner(state["job"])
     return state
 
@@ -155,7 +174,7 @@ def public(path, *, raw=False):
         connection.close()
 
 
-def verify(state):
+def verify(state, policy=PREFLIGHT):
     """The event grants scope. Current PR and run state can only revoke it."""
     job = state["job"]
     run = public(f"actions/runs/{job['run_id']}")
@@ -168,12 +187,12 @@ def verify(state):
     require(
         run["event"] == "pull_request"
         and run["status"] == "in_progress"
-        and run["path"] == WORKFLOW
-        and run["name"] == NAME
+        and run["path"] == policy.path
+        and run["name"] == policy.name
         and run["head_sha"] in (job["head"], state["merge"]),
         "workflow",
     )
-    for path, sha in ((WORKFLOW, job["workflow_sha"]), (ENTRY, job["head"])):
+    for path, sha in ((policy.path, job["workflow_sha"]), (policy.entry, job["head"])):
         file = ROOT / path
         require(
             file.resolve(strict=True) == file
@@ -193,7 +212,7 @@ def verify(state):
     require(
         pr["merge_commit_sha"] == state["merge"]
         and any(
-            label["name"] == f"pf-{NUMBER}-{job['head']}"
+            label["name"] == f"{policy.prefix}-{NUMBER}-{job['head']}"
             and type(label["id"]) is int
             and label["id"] == state["label_id"]
             for label in pr["labels"]

@@ -117,15 +117,16 @@ def engine(check):
     return version, compose, minimum, maximum, socket_id
 
 
-def child(args, check, seconds):
+def child(args, check, seconds, *, source=None):
     root = str(current().root)
     check()
     deadline = time.monotonic() + seconds
+    sending = source is not None
     proc = subprocess.Popen(
         args,
         cwd=root,
         start_new_session=True,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if source is None else subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "HOME": root, "TMPDIR": root, "PIP_CONFIG_FILE": os.devnull},
@@ -136,7 +137,13 @@ def child(args, check, seconds):
             remaining = deadline - time.monotonic()
             require(remaining > 0, "child_timeout")
             try:
-                code = proc.wait(timeout=min(0.25, remaining))
+                timeout = min(0.25, remaining)
+                if not sending:
+                    code = proc.wait(timeout=timeout)
+                else:
+                    data, source = source, None
+                    proc.communicate(input=data, timeout=timeout)
+                    code = proc.returncode
             except subprocess.TimeoutExpired:
                 continue
             check()

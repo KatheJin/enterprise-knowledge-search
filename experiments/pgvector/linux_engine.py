@@ -9,11 +9,37 @@ from datetime import datetime
 
 from . import cli, host, linux_inspect
 from .contract import require
-from .linux_docker import SOCKET, command, endpoint, probe
+from .linux_docker import SOCKET, command, endpoint, probe, server_details
 from .linux_inspect import BOOT, DATA, project
+from .preflight import child
 from .session import current, secret
 
 PORT = "127.0.0.1:5434"
+# Config digest of the reviewed Linux AMD64 manifest (pgvector-exact.md).
+IMAGE_ID = "sha256:51bb91e83b774e6013490fca347232b89fbc0a90034c12be9508d3a8ac275482"
+
+
+def mutate(guard, socket_id, args, seconds, source=None):
+    require(endpoint() == socket_id, "socket_drift")
+    child(
+        [
+            "/usr/bin/docker",
+            "--host",
+            "unix://" + str(SOCKET),
+            "--config",
+            str(current().root / "docker"),
+            *args,
+        ],
+        guard.check,
+        seconds,
+        source=source,
+    )
+
+
+def acquire(guard, socket_id):
+    mutate(guard, socket_id, ("pull", "--platform=linux/amd64", host.IMAGE), 240)
+    guard.check()
+    image()
 
 
 def check_engine():
@@ -28,7 +54,7 @@ def image():
     obj = json.loads(command("image", "inspect", host.IMAGE))[0]
     require(
         (obj["Os"], obj["Architecture"]) == ("linux", "amd64")
-        and re.fullmatch("sha256:[a-f0-9]{64}", obj["Id"])
+        and obj["Id"] == IMAGE_ID
         and any(
             v
             in (
@@ -74,25 +100,22 @@ def inspect(cid):
         project=name,
         image=iid,
         socket=endpoint(),
+        engine=server_details(command),
     ), obj
 
 
 def create(guard, expected_engine):
     guard.check()
-    require(check_engine() == expected_engine, "engine_drift")
+    require(check_engine() == expected_engine[:2], "engine_drift")
     guard.check()
     image()
     args, data, service = linux_inspect.resolved(command, guard.check)
-    command(
-        *args,
-        "create",
-        "--no-build",
-        "--pull",
-        "never",
-        "--no-recreate",
-        "postgres",
+    mutate(
+        guard,
+        expected_engine[-1],
+        (*args, "create", "--no-build", "--pull", "never", "--no-recreate", "postgres"),
+        60,
         source=data,
-        timeout=60,
     )
     guard.check()
     cid = command("container", "inspect", project() + "-postgres-1", "--format", "{{.Id}}")
@@ -146,9 +169,9 @@ class LinuxStart(cli.Start):
     def logs(self):
         clean_log(command("logs", self.cid, logs=True, timeout=12))
 
-    def send(self):
+    def send(self, socket_id):
         require(self.request == "not_sent" and re.fullmatch("[0-9a-f]{64}", self.cid), "start")
-        endpoint()
+        require(endpoint() == socket_id, "socket_drift")
         self.request = "pending"
         self.receipt(str(post_start(self.cid)).encode())
         require(
@@ -166,6 +189,7 @@ class LinuxStart(cli.Start):
         return state
 
     def ready(self, record):
+        secret("bootstrap")
         require(self.resources() == record, "identity_drift")
         self.since = command("info", "--format", "{{.SystemTime}}", timeout=3)
         self.before = self.state()
@@ -181,11 +205,17 @@ class LinuxStart(cli.Start):
             "external_start",
         )
 
-    def boot(self, record, guard):
+    def boot(self, record, guard, before_start=None):
+        def ready():
+            if before_start is not None:
+                before_start()
+            guard.check()
+            self.ready(record)
+
         guard.check()
-        guard.admit(lambda: self.ready(record))
+        guard.admit(ready)
         guard.check()
-        self.send()
+        self.send(record["socket"])
         guard.check()
         state = self.observe()
         guard.attach(state["Pid"], self.cid)
@@ -201,6 +231,10 @@ class LinuxStart(cli.Start):
         if self.resources() != record or command("port", self.cid, "5432/tcp") != PORT:
             self.dispute = "identity_drift"
             require(False, "identity_drift")
+        # Never copy or print the mounted secret. Successful bootstrap login is checked separately.
+        guard.check()
+        command("exec", self.cid, "test", "-r", BOOT)
+        guard.check()
         device = command("exec", self.cid, "stat", "-c", "%d", DATA)
         require(device == guard.ledger.mounts["docker"], "volume_device")
         return device

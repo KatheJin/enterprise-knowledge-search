@@ -1,8 +1,6 @@
-"""Library boundary only. No CLI, workflow, installer, image acquisition or label handling."""
+"""One hosted session. The fixed entry supplies the live owner approval check."""
 
 import contextlib
-import importlib.metadata
-import importlib.util
 import io
 import json
 import logging
@@ -12,15 +10,17 @@ import re
 import secrets
 import subprocess
 import sys
+from contextvars import ContextVar
 from pathlib import Path
 
-from . import linux_docker
+from . import linux_client, linux_docker, linux_inspect
 from .contract import require
 from .linux_resources import Guard
 from .session import FILES, ROOT, TEMP, LinuxRun, bind, current, private
 
 REPOSITORY = "KatheJin/enterprise-knowledge-search"
 BRANCH = "codex/pgvector-exact-qualification"
+STEP = ContextVar("qualification_step", default="IDENTITY")
 
 
 def job_check(job):
@@ -114,64 +114,74 @@ def runner(job):
 
 
 def capacity():
-    from .linux_engine import capacity as measure
-
-    return measure()
+    return linux_inspect.capacity(linux_docker.command)
 
 
-def perform(job, prepare, guard):
-    # Only execute() supplies the monitor. The reviewed preparation code gets a check callback.
+def gate(guard, approve):
+    guard.check()
+    approve()
+    guard.check()
+
+
+def perform(job, approve, guard):
+    from . import fixtures, preflight
+
     require(type(guard) is Guard, "guard")
+    STEP.set("SETUP")
     guard.check()
     run = current()
-    require(
-        all(importlib.util.find_spec(k) is None for k in ("psycopg", "sqlalchemy", "numpy")),
-        "fresh_client",
-    )
+    linux_client.clean()
     guard.check()
-    approved = linux_docker.probe(linux_docker.command)
+    approved = preflight.engine(guard.check)
+    guard.before_install()
+    preflight.install(guard.check)
     guard.check()
-    prepare(run.root, guard.check)
-    guard.check()
-    from . import fixtures
+    STEP.set("CLIENT")
+    linux_client.bind_client(guard.check)
+    # This also imports cli, trial, database and both drivers before image acquisition.
     from . import linux_engine as engine
 
     guard.check()
     runner(job)
-    require(
-        all(
-            importlib.metadata.version(k) == v
-            for k, v in (
-                ("psycopg", "3.3.10"),
-                ("psycopg-binary", "3.3.10"),
-                ("SQLAlchemy", "2.0.59"),
-            )
-        ),
-        "client",
-    )
-    guard.check()
-    docker, compose = engine.check_engine()
-    require((docker, compose) == approved, "engine_drift")
-    guard.check()
-    versions = dict(python=platform.python_version(), docker=docker, compose=compose)
+    require(preflight.engine(guard.check) == approved, "engine_drift")
+    versions = dict(python=platform.python_version(), docker=approved[0], compose=approved[1])
+    STEP.set("WORKER")
     fixtures.generate(guard.check, digest_only=True)
     guard.check()
     for name in FILES:
         run.read(name)
+    STEP.set("PULL")
+    gate(guard, approve)
+    require(preflight.engine(guard.check) == approved, "engine_drift")
+    guard.before_install()
+    engine.acquire(guard, approved[-1])
     guard.check()
+    STEP.set("CREATE")
+    gate(guard, approve)
+    require(preflight.engine(guard.check) == approved, "engine_drift")
+    guard.before_install()
     record = engine.create(guard, approved)
     guard.check()
+    require((*record["engine"], record["socket"]) == approved, "engine_drift")
     start = engine.LinuxStart(record["container"], {}, "")
     return start, record, versions
 
 
-def stages(job, guard, start, record, versions):
+def stages(job, guard, start, record, versions, approve):
     from . import database, trial
     from . import linux_audit as audit
 
     run = current()
     guard.check()
-    device = start.boot(record, guard)
+    STEP.set("START")
+    device = start.boot(record, guard, lambda: gate(guard, approve))
+    STEP.set("PROVISION")
+    gate(guard, approve)
+    run.read("bootstrap")
+    start.observe()
+    if start.resources() != record:
+        start.dispute = "identity_drift"
+        require(False, "identity_drift")
     guard.check()
     database.provision()
     guard.check()
@@ -193,14 +203,18 @@ def stages(job, guard, start, record, versions):
 
     def checkpoint():
         audit.write(folder, "part-1.json", report)
+        STEP.set("STAGE_B")
+        # No transaction is open. Trial.seed takes its fresh admission sample next.
+        gate(guard, approve)
 
+    STEP.set("STAGE_A")
     trial.qualify(guard, report, checkpoint, int(run.nonce[:6], 16) * 10)
     guard.check()
     start.observe()
     return folder, expected, report
 
 
-def execute(job, prepare):
+def execute(job, approve):
     runner(job)
     run = LinuxRun(secrets.token_hex(16))
     run.create()
@@ -208,9 +222,9 @@ def execute(job, prepare):
         start = primary = None
         try:
             with Guard(capacity) as guard:
-                start, record, versions = perform(job, prepare, guard)
+                start, record, versions = perform(job, approve, guard)
                 guard.check()
-                result = stages(job, guard, start, record, versions)
+                result = stages(job, guard, start, record, versions, approve)
             total, stage, failed = guard.snapshot()
             require(not failed, "monitor")
         except BaseException as exc:
@@ -218,6 +232,8 @@ def execute(job, prepare):
             raise
         finally:
             if start is not None:
+                if primary is None:
+                    STEP.set("CLEANUP")
                 start.finish(record, primary)
         require(start.cleanup == "verified_stopped" and start.request == "confirmed", "stop")
         runner(job)
@@ -229,7 +245,7 @@ def execute(job, prepare):
         return folder, expected, report
 
 
-def run(job, prepare):
+def run(job, approve):
     """Only a fixed object may cross this boundary. Never log an exception or a candidate."""
     capture = io.StringIO()
     log = logging.StreamHandler(capture)
@@ -238,20 +254,21 @@ def run(job, prepare):
     logger.handlers = [log]
     try:
         with contextlib.redirect_stdout(capture), contextlib.redirect_stderr(capture):
-            folder, expected, report = execute(job, prepare)
+            folder, expected, report = execute(job, approve)
+            STEP.set("AUDIT")
             from . import linux_audit as audit
 
             require(not capture.getvalue(), "client_output")
             report["exit"] = audit.EXIT.copy()
             seal = audit.candidate(folder, report)
             verified = audit.independent(folder, expected, seal)
-            require(
-                verified
-                == {"qualification": "linux-ci-functional", "result": "PASS", **audit.COUNTS}
-                and not capture.getvalue(),
-                "verdict",
+            audit.same(
+                verified, {"qualification": "linux-ci-functional", "result": "PASS", **audit.COUNTS}
             )
-            return {"qualification": "linux-ci-functional", "result": "PASS", **audit.COUNTS}
+            STEP.set("FINAL_APPROVAL")
+            approve()
+            require(not capture.getvalue(), "client_output")
+            return verified
     except (KeyboardInterrupt, SystemExit):
         return {"result": "CANCELLED"}
     except BaseException:

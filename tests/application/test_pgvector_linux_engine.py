@@ -142,7 +142,7 @@ def start(monkeypatch, run):
         status=204,
         events=CID,
         cid=CID,
-        record={"container": CID},
+        record={"container": CID, "socket": (1, 2)},
         state=state,
         device="12",
         logs="",
@@ -175,7 +175,7 @@ def start(monkeypatch, run):
     monkeypatch.setattr(engine, "command", command)
     monkeypatch.setattr(engine, "inspect", lambda cid: (sim.record, state))
     monkeypatch.setattr(engine, "post_start", request)
-    monkeypatch.setattr(engine, "endpoint", Mock())
+    monkeypatch.setattr(engine, "endpoint", Mock(return_value=(1, 2)))
     sim.guard = Mock()
     sim.guard.ledger.mounts = {"docker": "12"}
     sim.guard.admit.side_effect = lambda before: before()
