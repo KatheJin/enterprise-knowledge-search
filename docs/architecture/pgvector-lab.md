@@ -4,6 +4,8 @@
 
 **020B-2B implementation, 2026-12-17.** [Stage A evidence and Stage B resource stop](../reports/pgvector-exact.md). The owner authorized a single retained cluster and synthetic fixtures exclusively in identity-verified `eks_vector_lab`. The existing application provisioner stays restricted to `eks_test`. The [existing authority](../security/threat-model.md) and [independent generation rules](index-lifecycle.md) remain in force. Production topology remains open.
 
+**020B-2D.2 under review.** [Linux CI platform boundary and acceptance gates](pgvector-linux-ci.md) covers a separate, disposable hosted instance. Only offline tests have run. The retained Windows lab, its local resource policy, its partial results and its commands remain independent. The isolation table below describes the local lab. Both full qualifications remain **PENDING**.
+
 ### Implemented controls and refinements
 
 - The [lifecycle command](../../experiments/pgvector/cli.py) separates acquisition, creation, initialization, independent fault probes and qualification. The [host guard](../../experiments/pgvector/host.py) rejects existing names on first use. Repeat starts require matching private identity records, exact Docker resource IDs, volume creation time, instance labels, stopped state, digest, caps, mounts, subnet and loopback binding. Initialization commits a random marker digest and pending source hash before the provisioner creates the domain in a separate transaction. Ordinary startup refuses missing completion, an unexpected revision or a source mismatch. No cleanup or fallback to the application cluster.
