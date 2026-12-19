@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_pgvector_linux_resources import rows
-from test_pgvector_resume import synthetic
+from test_pgvector_resume import PREFIX_CASES, prefix_counts, synthetic
 
 from experiments.pgvector import audit, linux_ci
 from experiments.pgvector import linux_audit as la
@@ -190,3 +190,28 @@ def test_corrupt_files_with_new_hashes(tmp_path, fault):
         seal = la.digest(receipt)
     with pytest.raises((Rejected, ValueError)):
         la.audit_folder(folder, expected, seal)
+
+
+@pytest.mark.parametrize("ordered,sets,valid", PREFIX_CASES)
+@pytest.mark.parametrize("child", [False, True])
+def test_linux_prefix(tmp_path, ordered, sets, valid, child):
+    doc, first, expected = example()
+    prefix_counts(doc, ordered, sets)
+    args = store(tmp_path, doc, first, expected)
+    check = la.independent if child else la.audit_folder
+    if valid:
+        verdict = check(*args)
+        assert verdict["result"] == "PASS" if child else verdict["verdict"] == "verified"
+    else:
+        with pytest.raises(Rejected, match="offline_audit" if child else "ordered_prefix"):
+            check(*args)
+
+
+@pytest.mark.parametrize("child", [False, True])
+def test_matching_obsolete_server(tmp_path, child):
+    doc, first, expected = example()
+    for context in (expected, doc["context"], first["context"]):
+        context["versions"]["docker"] = "27.5.1"
+    args = store(tmp_path, doc, first, expected)
+    with pytest.raises(Rejected, match="offline_audit" if child else "engine_version"):
+        (la.independent if child else la.audit_folder)(*args)

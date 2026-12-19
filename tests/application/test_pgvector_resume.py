@@ -518,9 +518,15 @@ def test_consistent_receipts(tmp_path, monkeypatch, k, matched, error, wal_shift
         if k is not None:
             scope = doc["100"][epoch]["selective"]
             scope["error"]["max"] = error
+            # One differing prefix propagates through every larger ordered page.
             for rnd in scope["rounds"]:
-                rnd["by_k"][str(k)].update(ordered=99, sets=matched)
-            scope.update(ordered=897, sets=600 + 3 * matched, near_tie_pages=3)
+                for size in (1, 10, 50):
+                    if size >= k:
+                        rnd["by_k"][str(size)].update(
+                            ordered=99, sets=matched if size == k else 100
+                        )
+            misses = 3 * sum(size >= k for size in (1, 10, 50))
+            scope.update(ordered=900 - misses, sets=600 + 3 * matched, near_tie_pages=misses)
 
     # Rebuild both checkpoints, the aggregate and every hash after each mutation.
     folder, write, marker = receipts(tmp_path, monkeypatch, doc)
@@ -532,6 +538,44 @@ def test_consistent_receipts(tmp_path, monkeypatch, k, matched, error, wal_shift
             audit.audit_folder(folder)
     else:
         result = audit.validate(doc, doc["code"])
-        assert result["ordered"] == (10791 if k else 10800)
+        assert result["ordered"] == {None: 10800, 1: 10773, 10: 10782, 50: 10791}[k]
         assert result["sets"] == 10800 - 9 * (100 - matched)
         assert result == audit.audit_folder(folder)
+
+
+def prefix_counts(doc, ordered, sets):
+    for epoch in audit.EPOCHS:
+        scope = doc["1000"][epoch]["full"]
+        scope["error"]["max"] = 1e-7
+        for rnd in scope["rounds"]:
+            for k, exact, matched in zip(("1", "10", "50"), ordered, sets, strict=True):
+                rnd["by_k"][k].update(ordered=exact, sets=matched)
+        scope.update(
+            ordered=3 * sum(ordered), sets=3 * sum(sets), near_tie_pages=900 - 3 * sum(ordered)
+        )
+
+
+PREFIX_CASES = [
+    ((99, 100, 100), (99, 100, 100), False),
+    ((100, 99, 100), (100, 99, 100), False),
+    ((99, 99, 99), (99, 100, 100), True),
+]
+
+
+@pytest.mark.parametrize("ordered,sets,valid", PREFIX_CASES)
+@pytest.mark.parametrize("files", [False, True])
+def test_windows_prefix(tmp_path, monkeypatch, ordered, sets, valid, files):
+    doc = synthetic()
+    prefix_counts(doc, ordered, sets)
+    folder, write, marker = receipts(tmp_path, monkeypatch, doc)
+    write("complete.json", marker)
+
+    def check():
+        return audit.audit_folder(folder) if files else audit.validate(doc, doc["code"])
+
+    if valid:
+        result = check()
+        assert (result["ordered"], result["sets"]) == (10773, 10791)
+    else:
+        with pytest.raises(Rejected, match="ordered_prefix"):
+            check()

@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+from itertools import pairwise
 
 from .contract import EPS, KS, PIN, require
 from .fixtures import FINGERPRINTS
@@ -203,6 +204,9 @@ def inspect_scope(data, n):
             statistics(v["db"], 100)
             statistics(v["client"], 100)
         ranks = [(rnd["by_k"][str(k)]["ordered"], rnd["by_k"][str(k)]["sets"]) for k in KS]
+        # Exact agreement on a longer ordered page implies agreement on every prefix.
+        # Set agreement can recover when a near-tied pair spans the smaller cut.
+        require(all(left[0] >= right[0] for left, right in pairwise(ranks)), "ordered_prefix")
         require(baseline is None or baseline == ranks, "repeat")
         baseline = ranks
         for metric in ("db", "client"):
