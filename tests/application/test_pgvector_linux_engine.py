@@ -352,3 +352,26 @@ def test_wrong_runner_before_setup(monkeypatch):
     for key, value in (("pr", 17.0), ("branch", "other"), ("run_id", True), ("attempt", 2)):
         with pytest.raises(Rejected):
             ci.job_check({**job, key: value})
+
+
+def test_guard_failure_after_confirmed_start_still_cleans_up(start):
+    life = start.start
+
+    def check():
+        if life.request == "confirmed":
+            raise Rejected("stale_or_failed")
+
+    start.guard.check.side_effect = check
+    with pytest.raises(Rejected, match="stale_or_failed") as exc:
+        life.boot(start.record, start.guard)
+    start.guard.attach.assert_not_called()
+    life.finish(start.record, exc.value)
+    assert start.stops == 1 and life.cleanup == "verified_stopped"
+
+
+def test_creation_refuses_engine_drift(monkeypatch):
+    monkeypatch.setattr(engine, "check_engine", lambda: ("28.0.4", "2.38.2"))
+    monkeypatch.setattr(engine, "command", Mock())
+    with pytest.raises(Rejected, match="engine_drift"):
+        engine.create(Mock(), ("28.0.0", "2.38.2"))
+    engine.command.assert_not_called()

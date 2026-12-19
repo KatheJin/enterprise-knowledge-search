@@ -288,26 +288,34 @@ class Guard:
         self.lock = threading.RLock()
         self.failed = threading.Event()
         self.stop = threading.Event()
+        self.thread = None
         self.mode = "prepare"
 
+    def _fresh(self):
+        # Called under the sampling lock, including the first and final observations.
+        if (
+            self.failed.is_set()
+            or not self.rows
+            or not 0 <= time.monotonic_ns() - self.rows[-1]["ns"] < TTL
+        ):
+            self.failed.set()
+            require(False, "stale_or_failed")
+
     def check(self):
+        """Foreground operations also require the sampler to be running."""
         with self.lock:
-            if (
-                self.failed.is_set()
-                or not self.rows
-                or not 0 <= time.monotonic_ns() - self.rows[-1]["ns"] < TTL
-            ):
+            if self.stop.is_set() or self.thread is None or not self.thread.is_alive():
                 self.failed.set()
-                require(False, "stale_or_failed")
+            self._fresh()
 
     def _take(self, mode):
         try:
             if self.rows:
-                self.check()
+                self._fresh()
             row = measure(mode, self.engine, self.db)
             self.ledger.add(row)
             self.rows.append(row)
-            self.check()
+            self._fresh()
         except BaseException:
             self.failed.set()
             raise
@@ -338,7 +346,7 @@ class Guard:
 
     def snapshot(self):
         with self.lock:
-            self.check()
+            self._fresh()
             return self.rows[:], self.rows[self.split :], self.failed.is_set()
 
     def estimate(self, rows, growth):
@@ -373,7 +381,8 @@ class Guard:
     def __enter__(self):
         from contextvars import copy_context
 
-        self._take("prepare")
+        with self.lock:
+            self._take("prepare")
         self.baseline = copy.deepcopy(self.rows[0])
         self.thread = threading.Thread(target=copy_context().run, args=(self.loop,), daemon=True)
         self.thread.start()

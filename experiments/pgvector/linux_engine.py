@@ -5,8 +5,6 @@ import json
 import math
 import re
 import socket
-import stat
-import subprocess
 import time
 from datetime import datetime
 from ipaddress import ip_network
@@ -16,59 +14,16 @@ from tools.db_preflight import check_subnet, linux_routes
 
 from . import cli, host
 from .contract import require
+from .linux_docker import SOCKET, command, endpoint, probe
 from .session import HERE, current, secret
 
-SOCKET = Path("/run/docker.sock")
 PORT = "127.0.0.1:5434"
 DATA = "/var/lib/postgresql/data"
 BOOT = "/run/secrets/bootstrap"
-API = (1, 47)
-
-
-def endpoint():
-    entry = SOCKET.lstat()
-    require(
-        SOCKET.resolve(strict=True) == SOCKET
-        and stat.S_ISSOCK(entry.st_mode)
-        and entry.st_uid == 0
-        and not entry.st_mode & 0o002,
-        "local_socket",
-    )
-    return entry.st_dev, entry.st_ino
-
-
-def command(*args, timeout=8, source=None, logs=False):
-    endpoint()
-    root = str(current().root)
-    result = subprocess.run(
-        ["/usr/bin/docker", "--host", "unix://" + str(SOCKET), *args],
-        env={"HOME": root, "PATH": "/usr/bin:/bin", "DOCKER_CONFIG": root + "/docker"},
-        cwd=root,
-        capture_output=True,
-        input=source,
-        timeout=timeout,
-    )
-    require(result.returncode == 0, "docker_command")
-    if logs:
-        return (result.stdout + result.stderr).decode("utf8")
-    return result.stdout.decode("utf8").strip()
 
 
 def check_engine():
-    server = json.loads(command("version", "--format", "{{json .Server}}"))
-
-    def version(value):
-        require(re.fullmatch(r"\d+\.\d+", value), "api")
-        return tuple(map(int, value.split(".")))
-
-    require(
-        version(server["MinAPIVersion"]) <= API <= version(server["ApiVersion"])
-        and (server["Os"], server["Arch"]) == ("linux", "amd64"),
-        "engine_api",
-    )
-    info = command("info", "--format", "{{.DockerRootDir}} {{.CgroupVersion}}")
-    require(info == "/var/lib/docker 2", "engine_storage")
-    return server["Version"], command("compose", "version", "--short").removeprefix("v")
+    return probe(command)
 
 
 def capacity():
@@ -248,7 +203,10 @@ def vacant():
     check_subnet(host.CIDR, routes)
 
 
-def create(guard):
+def create(guard, expected_engine):
+    guard.check()
+    require(check_engine() == expected_engine, "engine_drift")
+    guard.check()
     image()
     args = (
         "compose",
@@ -262,7 +220,9 @@ def create(guard):
         "-",
     )
     data = source()
+    guard.check()
     service = config(json.loads(command(*args, "config", "--format", "json", source=data)))
+    guard.check()
     vacant()
     guard.check()
     command(
@@ -276,6 +236,7 @@ def create(guard):
         source=data,
         timeout=60,
     )
+    guard.check()
     cid = command("container", "inspect", project() + "-postgres-1", "--format", "{{.Id}}")
     require(re.fullmatch("[0-9a-f]{64}", cid), "container_id")
     record, obj = inspect(cid)
@@ -363,9 +324,11 @@ class LinuxStart(cli.Start):
         )
 
     def boot(self, record, guard):
+        guard.check()
         guard.admit(lambda: self.ready(record))
         guard.check()
         self.send()
+        guard.check()
         state = self.observe()
         guard.attach(state["Pid"], self.cid)
         for _ in range(45):

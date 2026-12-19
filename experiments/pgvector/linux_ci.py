@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import linux_docker
 from .contract import require
 from .linux_resources import Guard
 from .session import FILES, ROOT, TEMP, LinuxRun, bind, current, private
@@ -119,17 +120,23 @@ def capacity():
 
 
 def perform(job, prepare, guard):
-    # The separately reviewed future installer runs once inside the monitored interval.
+    # Only execute() supplies the monitor. The reviewed preparation code gets a check callback.
+    require(type(guard) is Guard, "guard")
+    guard.check()
     run = current()
     require(
         all(importlib.util.find_spec(k) is None for k in ("psycopg", "sqlalchemy", "numpy")),
         "fresh_client",
     )
-    prepare(run.root)
+    guard.check()
+    approved = linux_docker.probe(linux_docker.command)
+    guard.check()
+    prepare(run.root, guard.check)
     guard.check()
     from . import fixtures
     from . import linux_engine as engine
 
+    guard.check()
     runner(job)
     require(
         all(
@@ -142,12 +149,18 @@ def perform(job, prepare, guard):
         ),
         "client",
     )
+    guard.check()
     docker, compose = engine.check_engine()
+    require((docker, compose) == approved, "engine_drift")
+    guard.check()
     versions = dict(python=platform.python_version(), docker=docker, compose=compose)
     fixtures.generate(guard.check, digest_only=True)
+    guard.check()
     for name in FILES:
         run.read(name)
-    record = engine.create(guard)
+    guard.check()
+    record = engine.create(guard, approved)
+    guard.check()
     start = engine.LinuxStart(record["container"], {}, "")
     return start, record, versions
 
@@ -157,11 +170,13 @@ def stages(job, guard, start, record, versions):
     from . import linux_audit as audit
 
     run = current()
+    guard.check()
     device = start.boot(record, guard)
     guard.check()
     database.provision()
     guard.check()
     database.verify_schema()
+    guard.check()
     start.observe()
     expected = audit.identity(
         job,
@@ -194,6 +209,7 @@ def execute(job, prepare):
         try:
             with Guard(capacity) as guard:
                 start, record, versions = perform(job, prepare, guard)
+                guard.check()
                 result = stages(job, guard, start, record, versions)
             total, stage, failed = guard.snapshot()
             require(not failed, "monitor")

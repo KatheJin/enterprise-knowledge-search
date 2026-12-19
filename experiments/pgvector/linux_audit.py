@@ -15,6 +15,7 @@ from .database import REV, schema_hash
 from .fixtures import FINGERPRINTS
 from .host import IMAGE
 from .linux_ci import job_check
+from .linux_docker import server_version
 from .linux_resources import POLICY, replay
 from .session import ROOT
 
@@ -43,9 +44,10 @@ def encode(data):
 def identity(job, nonce, baseline, instance, versions, volume_device):
     job_check(job)
     fields(versions, "python docker compose")
+    server_version(versions["docker"])
     require(
         re.fullmatch(r"3\.12\.\d+", versions["python"])
-        and all(re.fullmatch(r"\d+\.\d+\.\d+[-+.\w]*", versions[k]) for k in ("docker", "compose")),
+        and re.fullmatch(r"\d+\.\d+\.\d+[-+.\w]*", versions["compose"]),
         "software",
     )
     require(
