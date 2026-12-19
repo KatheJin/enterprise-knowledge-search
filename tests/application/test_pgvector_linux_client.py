@@ -99,7 +99,9 @@ client.bind_client(lambda: None)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX runner permissions")
-@pytest.mark.parametrize("fault", ["ok", "system", "link", "executable", "writable", "version"])
+@pytest.mark.parametrize(
+    "fault", ["ok", "system", "link", "executable", "writable", "writable_exe", "version"]
+)
 def test_interpreter_copy_and_config(monkeypatch, tmp_path, fault):
     import shutil
 
@@ -108,7 +110,7 @@ def test_interpreter_copy_and_config(monkeypatch, tmp_path, fault):
     run.create()
     venv = run.root / "client"
     venv.mkdir(mode=0o700)
-    (venv / "bin").mkdir()
+    (venv / "bin").mkdir(mode=0o700)
     exe = venv / "bin" / "python"
     if fault == "link":
         exe.symlink_to(sys.executable)
@@ -116,18 +118,28 @@ def test_interpreter_copy_and_config(monkeypatch, tmp_path, fault):
         exe.write_bytes(b"wrong")
         exe.chmod(0o700)
     else:
-        shutil.copy(sys.executable, exe)
+        # POSIX venv --copies sets 0755 independently of the source tool cache's mode.
+        shutil.copyfile(sys.executable, exe)
+        exe.chmod(0o775 if fault == "writable_exe" else 0o755)
     cfg = venv / "pyvenv.cfg"
     version = "3.12.999" if fault == "version" else ".".join(map(str, sys.version_info[:3]))
     cfg.write_text(f"version = {version}\ninclude-system-site-packages = false\n")
     if fault == "system":
         cfg.write_text(cfg.read_text() + "include-system-site-packages = true\n")
-    if fault == "writable":
-        cfg.chmod(0o666)
+    cfg.chmod(0o666 if fault == "writable" else 0o600)
     if fault == "ok":
         assert run.interpreter("client") == exe
+    elif fault in ("writable", "writable_exe"):
+        with pytest.raises(Rejected, match="environment_owner"):
+            run.interpreter("client")
     else:
-        with pytest.raises(Rejected):
+        reason = {
+            "system": "environment_config",
+            "link": "environment_path",
+            "executable": "environment_path",
+            "version": "isolated_environment",
+        }[fault]
+        with pytest.raises(Rejected, match=reason):
             run.interpreter("client")
 
 
