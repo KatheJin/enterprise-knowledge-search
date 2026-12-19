@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -22,6 +23,21 @@ from experiments.pgvector.linux_resources import MIB, Guard, effective
 from experiments.pgvector.session import ROOT, LinuxRun, bind, current, private
 
 LOCKS = (("client", "requirements.lock"), ("math", "requirements-embedding-math.lock"))
+STAGE = ContextVar("preflight_stage")
+REJECTIONS = {
+    name: f"PREFLIGHT_REJECTED {name}"
+    for name in (
+        "IDENTITY",
+        "ENGINE",
+        "ADMISSION",
+        "INSTALL",
+        "WORKER",
+        "COMPOSE",
+        "STABILITY",
+        "FINAL_APPROVAL",
+        "SUMMARY",
+    )
+}
 UNMEASURED = (
     "image_identity",
     "bootstrap_access",
@@ -212,26 +228,46 @@ def resources(guard):
     )
 
 
+def recheck(guard, state):
+    guard.check()
+    require(identity.local() == state, "context_drift")
+    identity.verify(state)
+    guard.check()
+
+
 def preflight():
+    STAGE.set("IDENTITY")
     state = identity.local()
     identity.verify(state)
+    STAGE.set("ADMISSION")
     run = LinuxRun(secrets.token_hex(16))
     run.create()
     with bind(run.provision_files()), Guard(capacity, preflight=True) as guard:
+        STAGE.set("ENGINE")
         versions = engine(guard.check)
+        STAGE.set("ADMISSION")
         guard.before_install()
+        STAGE.set("INSTALL")
         install(guard.check)
+        STAGE.set("ENGINE")
         require(engine(guard.check) == versions, "engine_drift")
+        STAGE.set("WORKER")
         guard.check()
         fixtures.generate(guard.check, digest_only=True)
         guard.check()
+        STAGE.set("COMPOSE")
         linux_inspect.resolved(read_only, guard.check)
-        guard.check()
-        require(identity.local() == state, "context_drift")
-        identity.verify(state)
-        guard.check()
+        STAGE.set("IDENTITY")
+        recheck(guard, state)
+        STAGE.set("ENGINE")
         require(engine(guard.check) == versions, "engine_drift")
+        STAGE.set("STABILITY")
         guard.finish_preflight()
+        # The sampler stays active while the original approval is checked outside its lock.
+        STAGE.set("FINAL_APPROVAL")
+        recheck(guard, state)
+        STAGE.set("STABILITY")
+    STAGE.set("SUMMARY")
     return dict(
         name=identity.NAME,
         result="preflight_passed",
@@ -257,6 +293,7 @@ def preflight():
 
 def main():
     capture = io.StringIO()
+    token = STAGE.set(None)
     try:
         require(len(sys.argv) == 1, "arguments")
         with contextlib.redirect_stdout(capture), contextlib.redirect_stderr(capture):
@@ -267,8 +304,10 @@ def main():
         print("PREFLIGHT_CANCELLED", flush=True)
         return 1
     except BaseException:
-        print("PREFLIGHT_REJECTED", flush=True)
+        print(REJECTIONS.get(STAGE.get(), "PREFLIGHT_REJECTED"), flush=True)
         return 1
+    finally:
+        STAGE.reset(token)
     print(output, flush=True)
     return 0
 

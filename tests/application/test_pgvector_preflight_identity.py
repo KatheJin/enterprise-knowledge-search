@@ -189,7 +189,7 @@ def test_no_work_on_drift(approval, field, value, monkeypatch, capsys):
         monkeypatch.setattr(pf, name, expensive)
     assert pf.main() == 1
     expensive.assert_not_called()
-    assert capsys.readouterr() == ("PREFLIGHT_REJECTED\n", "")
+    assert capsys.readouterr() == ("PREFLIGHT_REJECTED IDENTITY\n", "")
 
 
 def test_consumed_number_or_missing_authorization(approval, monkeypatch):

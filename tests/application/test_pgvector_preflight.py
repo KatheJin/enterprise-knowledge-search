@@ -1,5 +1,6 @@
 """Exercise the read-only path with synthetic resources and recorded substitutes only."""
 
+import copy
 import io
 import json
 import subprocess
@@ -151,8 +152,15 @@ def lab(approval, tmp_path, monkeypatch):
     assert all(row["mode"] not in ("m0", "boot", "active", "enter") for row in trace.samples)
 
 
-def test_complete_preflight(lab, capsys):
+def test_complete_preflight(lab, capsys, monkeypatch):
+    local = Mock(wraps=pf.identity.local)
+    verify = Mock(wraps=pf.identity.verify)
+    monkeypatch.setattr(pf.identity, "local", local)
+    monkeypatch.setattr(pf.identity, "verify", verify)
     assert pf.main() == 0
+    assert local.call_count == verify.call_count == 3
+    original = verify.call_args_list[0].args[0]
+    assert all(call.args[0] is original for call in verify.call_args_list)
     out, err = capsys.readouterr()
     assert not err and CANARY not in out and str(lab.run.root) not in out
     report = json.loads(out)
@@ -184,30 +192,107 @@ def test_complete_preflight(lab, capsys):
     lab.socket.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 5434))
 
 
+@pytest.mark.parametrize("change", ["revoke", "branch", "main", "draft", "replace", "timeout"])
+def test_recheck_after_stability(lab, approval, monkeypatch, capsys, change):
+    event = copy.deepcopy(approval["event"])
+    measure = lr.measure
+    public = pf.identity.public
+    stable = 0
+    reads = []
+
+    def sample(mode, *args):
+        nonlocal stable
+        row = measure(mode, *args)
+        if mode == "stable":
+            stable += 1
+            if stable == 16:
+                live = approval["live"]
+                if change == "revoke":
+                    live["labels"].clear()
+                elif change in ("branch", "main"):
+                    approval[change] = "c" * 40
+                elif change == "draft":
+                    live["draft"] = False
+                elif change == "replace":
+                    live["labels"][0]["id"] += 1
+        return row
+
+    def lookup(path, **kwargs):
+        reads.append((stable, lab.samples[-1]["mode"] if lab.samples else None, path))
+        if change == "timeout" and stable >= 16 and path == "pulls/17":
+            raise TimeoutError(CANARY)
+        return public(path, **kwargs)
+
+    monkeypatch.setattr(lr, "measure", sample)
+    monkeypatch.setattr(pf.identity, "public", lookup)
+    code = pf.main()
+    out, err = capsys.readouterr()
+    assert approval["event"] == event
+    assert stable == 31 and lab.samples[-1]["mode"] == "preflight"
+    assert len(lab.jobs) == 7 and lab.jobs[-1][-1] == "--digest"
+    assert (code, "preflight_passed" in out) == (1, False)
+    assert (out, err) == ("PREFLIGHT_REJECTED FINAL_APPROVAL\n", "")
+    assert sum(n == 0 and path == "pulls/17" for n, _, path in reads) == 2
+    expected = {
+        "main": "git/ref/heads/main",
+        "branch": f"git/ref/heads/{pf.identity.BRANCH}",
+    }.get(change, "pulls/17")
+    assert reads[-1] == (31, "preflight", expected)
+
+
+@pytest.mark.parametrize("fault", ["local_drift", "stop_during_read"])
+def test_final_approval_requires_original_state_and_live_guard(lab, monkeypatch, capsys, fault):
+    guard = lr.Guard(pf.capacity, preflight=True)
+    monkeypatch.setattr(pf, "Guard", Mock(return_value=guard))
+    local = pf.identity.local
+    public = pf.identity.public
+    final_reads = []
+
+    def checkout():
+        state = local()
+        if guard.mode == "preflight" and fault == "local_drift":
+            state["image"] = "20261202.1.0"
+        return state
+
+    def lookup(path, **kwargs):
+        if guard.mode == "preflight" and path == "pulls/17":
+            final_reads.append(path)
+            guard.stop.set()
+        return public(path, **kwargs)
+
+    monkeypatch.setattr(pf.identity, "local", checkout)
+    monkeypatch.setattr(pf.identity, "public", lookup)
+    assert pf.main() == 1
+    assert capsys.readouterr() == ("PREFLIGHT_REJECTED FINAL_APPROVAL\n", "")
+    assert final_reads == ([] if fault == "local_drift" else ["pulls/17"])
+    assert guard.failed.is_set() == (fault == "stop_during_read")
+    assert not guard.thread.is_alive()
+
+
 @pytest.mark.parametrize(
-    "fault,count",
+    "fault,count,stage",
     [
-        ("headroom", 0),
-        ("disk", 0),
-        ("precheck", 0),
-        ("install", 2),
-        ("engine", 6),
-        ("socket", 6),
-        ("api", 6),
-        ("worker", 7),
-        ("compose", 7),
-        ("network", 7),
-        ("growth", 7),
-        ("stable", 7),
-        ("preflight", 7),
-        ("output", 7),
-        ("cancel", 1),
+        ("headroom", 0, "ADMISSION"),
+        ("disk", 0, "ADMISSION"),
+        ("precheck", 0, "ADMISSION"),
+        ("install", 2, "INSTALL"),
+        ("engine", 6, "ENGINE"),
+        ("socket", 6, "ENGINE"),
+        ("api", 6, "ENGINE"),
+        ("worker", 7, "WORKER"),
+        ("compose", 7, "COMPOSE"),
+        ("network", 7, "COMPOSE"),
+        ("growth", 7, "STABILITY"),
+        ("stable", 7, "STABILITY"),
+        ("preflight", 7, "STABILITY"),
+        ("output", 7, "SUMMARY"),
+        ("cancel", 1, None),
     ],
 )
-def test_failure_never_publishes(lab, capsys, fault, count):
+def test_failure_never_publishes(lab, capsys, fault, count, stage):
     lab.fault = fault
     assert pf.main() != 0
-    expected = "PREFLIGHT_CANCELLED" if fault == "cancel" else "PREFLIGHT_REJECTED"
+    expected = "PREFLIGHT_CANCELLED" if fault == "cancel" else f"PREFLIGHT_REJECTED {stage}"
     assert capsys.readouterr() == (expected + "\n", "")
     assert len(lab.jobs) == count
 
