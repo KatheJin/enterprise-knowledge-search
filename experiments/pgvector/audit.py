@@ -318,8 +318,7 @@ def validate(r, commit):
         and re.fullmatch("[0-9a-f]{32}", r["run"]),
         "identity",
     )
-    same([r["profile"], r["inputs"], r["image"]], [PIN, FINGERPRINTS, IMAGE])
-    same(r["checks"], EXPECTED)
+    verify_core(r)
     same(r["exit"], EXIT)
     initial = r["initial"]
     require(
@@ -330,12 +329,6 @@ def validate(r, commit):
             for v, bound in zip(initial, (4352, 1792, 33 * GIB, 33 * GIB, 1536), strict=True)
         ),
         "start",
-    )
-    for n in (100, 1000):
-        verify_stage(r[str(n)], n)
-    require(
-        r["1000"]["g1"]["before"]["wal"] >= r["100"]["rollback"]["storage"]["wal"],
-        "stage_wal",
     )
     a, b, total = r["100"]["resource_window"], r["1000"]["resource_window"], r["resources"]
     for stats in (a, b, total):
@@ -361,6 +354,21 @@ def validate(r, commit):
         and a["linux_min"] <= initial[1],
         "budget",
     )
+    return totals(r)
+
+
+def verify_core(r):
+    same([r["profile"], r["inputs"], r["image"]], [PIN, FINGERPRINTS, IMAGE])
+    same(r["checks"], EXPECTED)
+    for n in (100, 1000):
+        verify_stage(r[str(n)], n)
+    require(
+        r["1000"]["g1"]["before"]["wal"] >= r["100"]["rollback"]["storage"]["wal"],
+        "stage_wal",
+    )
+
+
+def totals(r):
     return dict(
         complete=True,
         pages=10800,
@@ -412,6 +420,7 @@ def audit_folder(folder):
     for i, record in enumerate(records, 1):
         require(record["status"] == "stopped", "checkpoint_status")
         if "format" in record:
+            require(record["format"] != 3, "platform")
             same(record["checkpoint"], i)
             require(record["run"] == folder.name, "directory")
     marker = folder / "complete.json"

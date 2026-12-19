@@ -16,9 +16,10 @@ from pathlib import Path
 from tools.db_preflight import check_subnet, linux_routes
 
 from .contract import require
+from .session import FILES, ROOT
+from .session import HERE as HERE
+from .session import ROLES as ROLES
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
 PRIVATE = ROOT / ".eks-vector-lab-secrets"
 OUTPUT = ROOT / "artifacts" / "pgvector"
 PROJECT = "eks-vector-lab"
@@ -30,8 +31,6 @@ INDEX = "sha256:074426f828739ebf16d1f67451d784117337662be1b699f255346cfbfbb7f281
 MANIFEST = "sha256:528ab4ba04e040144feb324be63a80898e46dc33d60b36f974f7366bf89845be"
 TAG = "1.0.0-pg16-bookworm"
 IMAGE = f"docker.io/pgvector/pgvector:{TAG}@{MANIFEST}"
-ROLES = ("bootstrap", "provisioner", "writer", "runtime", "diagnostic")
-FILES = (*ROLES, "instance", "marker", "proof")
 MIB = 1024**2
 GIB = 1024**3
 
@@ -296,6 +295,12 @@ def inspect_lab():
     obj = json.loads(docker("container", "inspect", cid))[0]
     vol = json.loads(docker("volume", "inspect", VOLUME))[0]
     net = json.loads(docker("network", "inspect", NETWORK))[0]
+    verify_resources(obj, vol, net, cid, PROJECT, secret("instance"), image_id(), docker)
+    return cid, obj["State"], vol["CreatedAt"], net["Id"]
+
+
+def verify_resources(obj, vol, net, cid, project, instance, image, command):
+    name, volume, network = project + "-postgres-1", project + "_pgdata", project + "_database"
     for item, kind, key in (
         (obj["Config"], "service", "postgres"),
         (net, "network", "database"),
@@ -303,12 +308,12 @@ def inspect_lab():
     ):
         labels = item["Labels"]
         require(
-            labels["com.docker.compose.project"] == PROJECT
+            labels["com.docker.compose.project"] == project
             and labels["com.docker.compose." + kind] == key
-            and labels["eks.lab.instance"] == secret("instance"),
+            and labels["eks.lab.instance"] == instance,
             "labels",
         )
-    require(obj["Image"] == image_id() and obj["Name"] == "/" + NAME, "container")
+    require(obj["Image"] == image and obj["Name"] == "/" + name, "container")
     config = obj["HostConfig"]
     require(
         (config["Memory"], config["MemorySwap"], config["NanoCpus"])
@@ -322,7 +327,7 @@ def inspect_lab():
         "port",
     )
     require(
-        set(obj["NetworkSettings"]["Networks"]) == {NETWORK}
+        set(obj["NetworkSettings"]["Networks"]) == {network}
         and net["Driver"] == "bridge"
         and [x["Subnet"] for x in net["IPAM"]["Config"]] == [CIDR]
         and set(net.get("Containers") or {}) <= {cid},
@@ -332,17 +337,16 @@ def inspect_lab():
         vol["Driver"] == "local"
         and vol["Scope"] == "local"
         and not vol.get("Options")
-        and docker("ps", "-aq", "--no-trunc", "--filter", "volume=" + VOLUME) == cid,
+        and command("ps", "-aq", "--no-trunc", "--filter", "volume=" + volume) == cid,
         "volume",
     )
     mounts = {x["Destination"]: x for x in obj["Mounts"]}
     require(
         len(mounts) == 2
-        and mounts["/var/lib/postgresql/data"]["Name"] == VOLUME
+        and mounts["/var/lib/postgresql/data"]["Name"] == volume
         and not mounts["/run/secrets/bootstrap"]["RW"],
         "mount",
     )
-    return cid, obj["State"], vol["CreatedAt"], net["Id"]
 
 
 def identity():
@@ -553,6 +557,14 @@ class Monitor:
             except BaseException:
                 self.failed.set()
                 raise
+
+    def checkpoint_snapshot(self):
+        with self._lock:
+            self.sample()
+            return self.snapshot()
+
+    def estimate(self, stats, growth):
+        return expansion(self.initial, stats, growth, self.initial[4])
 
     def enter_b(self, growth):
         # All checkpoint I/O precedes this call. No unlocked sampling gap between

@@ -7,12 +7,13 @@ import math
 import os
 import struct
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
 
 from .contract import ROW, encode, require, wire
-from .host import HERE, ROOT
+from .session import HERE, current
 
 FINGERPRINTS = [
     "5b9ab5440fc03da13652391ef5479dd5e04916080fe12cea0ffa70e0fd612178",
@@ -104,20 +105,30 @@ def decode(payload):
     return normal, edge
 
 
-def generate(check):
+def generate(check, *, digest_only=False):
     check()
     deadline = time.monotonic() + 30
     env = {
         k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "TEMP", "TMP", "WINDIR"}
     }
+    if sys.platform == "linux":
+        env = {}
+    args = [current().worker(), "-I", HERE / "math_worker.py"]
+    if digest_only:
+        args.append("--digest")
     proc = subprocess.Popen(
-        [ROOT / ".venv-embedding" / "Scripts" / "python.exe", "-I", HERE / "math_worker.py"],
+        args,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         env=env,
     )
-    result = decode(collect(proc, check, deadline))
+    payload = collect(proc, check, deadline)
+    if digest_only:
+        require(len(payload) <= 512 and json.loads(payload) == FINGERPRINTS, "math_pin")
+        result = None
+    else:
+        result = decode(payload)
     check()
     require(time.monotonic() < deadline, "worker_timeout")
     return result

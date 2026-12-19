@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 
 import psycopg
 from sqlalchemy.pool import QueuePool
@@ -26,7 +27,6 @@ from .contract import (
 )
 from .database import borrow, connect, proof, reader_pool, scope
 from .fixtures import Data, generate
-from .host import expansion
 
 P = bytes.fromhex(PIN)
 WRONG = bytes(32)
@@ -427,7 +427,8 @@ class Trial:
                     return 0
 
         with ThreadPoolExecutor(max_workers=2) as workers:
-            results = list(workers.map(contender, (5, 6)))
+            jobs = [workers.submit(copy_context().run, contender, g) for g in (5, 6)]
+            results = [job.result() for job in jobs]
         require(sorted(results) == [0, self.epoch + 1], "publication_race")
         self.epoch += 1
         require(self.metrics()["events"] == self.epoch, "race_journal")
@@ -535,7 +536,7 @@ def publication_boundary(edge, guard, pool, writer, diag, report, tenant):
             guard.check()
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        result = executor.submit(publisher)
+        result = executor.submit(copy_context().run, publisher)
         try:
             require(pending.wait(8), "publisher_timeout")
             require(old.page()[0] == original, "mixed_before_commit")
@@ -615,14 +616,11 @@ def qualify(guard, report, record, offset):
             require(report["primary"] == t * 5400, "primary_count")
             if t == 1:
                 negative(edge, guard, pool, writer, diag, report, offset)
-                guard.sample()
-                total, stage, _ = guard.snapshot()
+                total, stage, _ = guard.checkpoint_snapshot()
                 result["resource_window"] = stage
                 growth = result["g2"]["relation_delta"]
                 report["resources"] = total
-                report["stage_b_estimate"] = expansion(
-                    guard.initial, total, growth, guard.initial[4]
-                )
+                report["stage_b_estimate"] = guard.estimate(total, growth)
                 record()
             else:
                 guard.check()

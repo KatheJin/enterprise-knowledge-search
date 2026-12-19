@@ -11,7 +11,7 @@ from psycopg import sql
 from sqlalchemy.pool import QueuePool
 
 from .contract import require
-from .host import HERE, ROLES, secret
+from .session import HERE, ROLES, secret
 
 REV = "lab_0001"
 DDL = HERE / (REV + ".sql")

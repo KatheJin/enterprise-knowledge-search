@@ -43,6 +43,7 @@ from .host import (
     stability,
     windows,
 )
+from .session import WindowsRun, bind
 from .trial import CANARY, negative, qualify
 
 IDFILE = PRIVATE / "identity.json"
@@ -111,8 +112,9 @@ def verified(first):
     return got
 
 
-def scan(data):
-    tokens = [CANARY, *[secret(name) for name in (*ROLES, "proof", "marker")]]
+def scan(data, lookup=None):
+    lookup = lookup or secret
+    tokens = [CANARY, *[lookup(name) for name in (*ROLES, "proof", "marker")]]
     require(
         not any(value in data for value in tokens)
         and not re.search(r"SCRAM-SHA-256\$|\[(?:[-+eE.\d]+,){12}|\b[0-9a-f]{64}\b", data),
@@ -173,10 +175,10 @@ try {
 """
 
 
-def inspect_state(cid):
+def inspect_state(cid, command=None, name_expected=NAME):
     for attempt in range(3):
         try:
-            line = docker(
+            line = (command or docker)(
                 "container",
                 "inspect",
                 cid,
@@ -190,7 +192,7 @@ def inspect_state(cid):
             time.sleep(0.5)
         else:
             actual, name, restarts, raw = line.split(" ", 3)
-            require((actual, name, restarts) == (cid, "/" + NAME, "0"), "identity_drift")
+            require((actual, name, restarts) == (cid, "/" + name_expected, "0"), "identity_drift")
             return json.loads(raw)
 
 
@@ -229,6 +231,19 @@ class Start:
         elif output and output.strip() == b"304":
             self.request = "external"
 
+    def command(self, *args, **kwargs):
+        return docker(*args, **kwargs)
+
+    def state(self):
+        return inspect_state(self.cid)
+
+    def resources(self):
+        return identity()[0]
+
+    def logs(self):
+        check_logs(self.cid)
+        print("verified_lab_stopped", flush=True)
+
     def observe(self):
         try:
             return self._observe()
@@ -243,7 +258,7 @@ class Start:
             raise
 
     def _observe(self):
-        state = inspect_state(self.cid)
+        state = self.state()
         require(self.request != "external", "external_start")
         require(
             self.request == "confirmed",
@@ -256,8 +271,8 @@ class Start:
         if self.process is None:
             require(current[0] and current[0] != self.before["StartedAt"], "start_unattributed")
             # Reject a second start even if it preceded our first successful inspect.
-            until = docker("info", "--format", "{{.SystemTime}}", timeout=4)
-            events = docker(
+            until = self.command("info", "--format", "{{.SystemTime}}", timeout=4)
+            events = self.command(
                 "events",
                 "--since",
                 self.since,
@@ -279,26 +294,26 @@ class Start:
     def stop(self, record):
         self.cleanup = "unverified"
         if self.dispute:
-            inspect_state(self.cid)
+            self.state()
             raise Rejected(self.dispute)
         self.observe()
-        require(identity()[0] == record, "identity_drift")
+        require(self.resources() == record, "identity_drift")
         self.observe()
         try:
-            docker("stop", "--timeout", "30", self.cid, timeout=45)
+            self.command("stop", "--timeout", "30", self.cid, timeout=45)
         except BaseException as exc:
             self.cleanup = (
                 "stop_timeout" if isinstance(exc, subprocess.TimeoutExpired) else "stop_failed"
             )
             # Never retry a mutation or turn a CLI failure into success.
             try:
-                state = inspect_state(self.cid)
+                state = self.state()
             except Exception:
                 self.cleanup += "_unverified"
             else:
                 self.cleanup += "_running" if state["Running"] else "_inactive"
             raise
-        state = inspect_state(self.cid)
+        state = self.state()
         require(
             state["Status"] == "exited"
             and not state["Running"]
@@ -309,8 +324,7 @@ class Start:
             "stop_unverified",
         )
         self.cleanup = "verified_stopped"
-        check_logs(self.cid)
-        print("verified_lab_stopped", flush=True)
+        self.logs()
 
     def finish(self, record, primary):
         if self.request == "not_sent":
@@ -548,7 +562,8 @@ def main():
     parser.add_argument("action", choices=actions)
     action = parser.parse_args().action
     try:
-        actions[action]()
+        with bind(WindowsRun()):
+            actions[action]()
     except (Exception, KeyboardInterrupt) as exc:
         print(json.dumps(failure(exc)), flush=True)
         return 1
