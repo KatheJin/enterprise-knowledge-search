@@ -23,6 +23,7 @@ from scifact_clock import Machine
 from scifact_samples import CANARY, inputs
 from test_embedding import Session, Tokenizer
 
+from eks import bge_cpu
 from eks.embedding import Encoding, exact_top_k
 from experiments.scifact_vector import cli, record, retrieval, source
 from experiments.scifact_vector.audit import ReproducibilityError, replay
@@ -131,6 +132,9 @@ class Experiment(unittest.TestCase):
         self.snapshot = source.decode(*inputs())
         self.provider = Provider()
         self.enterContext(patch.object(record, "STORE", self.store))
+        for module, name in ((source, "read"), (bge_cpu, "_open")):
+            forbidden = self.enterContext(patch.object(module, name, side_effect=AssertionError))
+            self.addCleanup(forbidden.assert_not_called)
         self.enterContext(patch.object(cli, "isolate"))
         self.checkout = self.enterContext(patch.object(cli, "checkout"))
         self.enterContext(patch.object(source, "load", return_value=self.snapshot))
@@ -152,13 +156,64 @@ class Experiment(unittest.TestCase):
             status = cli.main(args)
         self.assertEqual(status, 0 if ok else 1)
         self.assertEqual(err.getvalue(), "")
+        self.assertEqual(len(out.getvalue().splitlines()), 1)
         self.assertNotIn(CANARY, out.getvalue())
         result = json.loads(out.getvalue())
         if not ok:
-            self.assertEqual(set(result), {"stage", "cause"})
+            self.assertEqual(result["stage"], "stopped")
+            if result["cause"] == "resources":
+                self.assertEqual(set(result), {"stage", "cause", "diagnostic"})
+                self.check_diagnostic(result["diagnostic"])
+            else:
+                self.assertEqual(set(result), {"stage", "cause"})
             self.assertFalse(list(self.store.glob("*/complete.json")))
             self.assertTrue(self.machine.guard.failed or self.machine.guard.exited)
+        else:
+            self.assertEqual(set(result), {"stage", "commit", "recipe_sha256", "aggregate"})
         return result
+
+    def check_diagnostic(self, data):
+        self.assertIn(
+            data["phase"],
+            {
+                "admission",
+                "input",
+                "output_setup",
+                "import",
+                "model_load",
+                "warmup",
+                "document_encoding",
+                "query_encoding",
+                "search",
+                "record",
+                "verify",
+                "monitor_exit",
+                "seal",
+            },
+        )
+        self.assertIn(data["point"], {"before", "during", "after"})
+        self.assertIn(data["source"], {"foreground", "background", "closing"})
+        reason = data["reason"]
+        if reason in ("disk_floor", "memory_floor"):
+            numbers = {"available_mib", "limit_mib"}
+        elif reason in ("stale_heartbeat", "slow_sample", "slow_decision", "wait_exhausted"):
+            numbers = {"elapsed_ms", "limit_ms"}
+        else:
+            self.assertIn(
+                reason,
+                {
+                    "invalid_reading",
+                    "counter_error",
+                    "monitor_unavailable",
+                    "monitor_exit",
+                    "unknown",
+                },
+            )
+            numbers = set()
+        self.assertEqual(set(data), {"phase", "point", "source", "reason"} | numbers)
+        for field in numbers:
+            self.assertIs(type(data[field]), int)
+            self.assertTrue(0 <= data[field] < 2**53)
 
     def run_once(self):
         result = self.command()
@@ -513,7 +568,18 @@ class Experiment(unittest.TestCase):
             return retrieval
 
         with patch.object(cli, "backend", imported):
-            self.command(ok=False)
+            d = self.command(ok=False)["diagnostic"]
+        self.assertEqual(
+            d,
+            dict(
+                phase="model_load",
+                point="before",
+                source="foreground",
+                reason="wait_exhausted",
+                elapsed_ms=600000,
+                limit_ms=600000,
+            ),
+        )
         self.load.assert_not_called()
         self.assertEqual(self.machine.now, 600)
 
@@ -526,7 +592,18 @@ class Experiment(unittest.TestCase):
             return Encoding(unit(), 11, 11)
 
         with patch.object(self.provider, "encode_query", side_effect=drop) as query:
-            self.command(ok=False)
+            d = self.command(ok=False)["diagnostic"]
+        self.assertEqual(
+            d,
+            dict(
+                phase="warmup",
+                point="during",
+                source="background",
+                reason="memory_floor",
+                available_mib=2047,
+                limit_mib=2048,
+            ),
+        )
         self.assertEqual(query.call_count, 1)
         self.assertEqual(self.provider.docs, [])
 
@@ -554,9 +631,143 @@ class Experiment(unittest.TestCase):
         backend.assert_not_called()
         self.load.assert_not_called()
 
+    def test_foreground_phase_at_gate_and_return(self):
+        def inject(phase, point):
+            self.machine = Machine()
+            g = self.machine.guard
+
+            def memory():
+                bad = g.phase.value == phase and g.point.value == point
+                return (2047 if bad else START), 110, 60
+
+            g.memory = memory
+            with patch.object(cli, "Guard", return_value=g):
+                d = self.command(ok=False)["diagnostic"]
+            self.assertEqual(
+                d,
+                dict(
+                    phase=phase,
+                    point=point,
+                    source="foreground",
+                    reason="memory_floor",
+                    available_mib=2047,
+                    limit_mib=2048,
+                ),
+            )
+
+        for phase in (
+            "input",
+            "import",
+            "model_load",
+            "warmup",
+            "document_encoding",
+            "query_encoding",
+            "search",
+            "record",
+            "verify",
+        ):
+            with self.subTest(phase=phase):
+                inject(phase, "before")
+        for phase in (
+            "input",
+            "import",
+            "model_load",
+            "warmup",
+            "document_encoding",
+            "query_encoding",
+            "search",
+            "verify",
+            "monitor_exit",
+        ):
+            with self.subTest(phase=phase):
+                inject(phase, "after")
+
+    def test_background_counter_error(self):
+        g = self.machine.guard
+
+        def broken():
+            raise OSError("private/" + CANARY)
+
+        g.memory = broken
+        g.worker.start = g.observe
+        d = self.command(ok=False)["diagnostic"]
+        self.assertEqual(
+            d, dict(phase="admission", point="before", source="background", reason="counter_error")
+        )
+        self.load.assert_not_called()
+
+    def test_foreground_counter_error(self):
+        g = self.machine.guard
+
+        def broken():
+            raise OSError("private/" + CANARY)
+
+        def imported():
+            g.disk = broken
+            return retrieval
+
+        with patch.object(cli, "backend", imported):
+            self.assertEqual(self.command(ok=False)["cause"], "rejected")
+        self.assertEqual(g.first.source.value, "foreground")
+        self.assertEqual(g.first.reason.value, "counter_error")
+        self.assertEqual(g.first.point.value, "after")
+        self.load.assert_not_called()
+
+    def test_background_output_setup_failure(self):
+        g = self.machine.guard
+
+        def prepare():
+            self.machine.free = 31743
+            with self.assertRaises(ResourceError):
+                g.sample(monitor=True)
+            self.machine.free = 31744
+            return None
+
+        with patch.object(record, "create", prepare), patch.object(cli, "backend") as backend:
+            d = self.command(ok=False)["diagnostic"]
+        backend.assert_not_called()
+        self.assertEqual(
+            d,
+            dict(
+                phase="output_setup",
+                point="during",
+                source="background",
+                reason="disk_floor",
+                available_mib=31743,
+                limit_mib=31744,
+            ),
+        )
+        self.load.assert_not_called()
+
+    def test_latched_background_failure_does_not_mask_exceptions(self):
+        for exc, cause in (
+            (KeyboardInterrupt, "cancelled"),
+            (OSError, "rejected"),
+            (ReproducibilityError, "reproducibility"),
+        ):
+            with self.subTest(cause=cause):
+                self.machine = Machine()
+                g = self.machine.guard
+
+                def interrupt(*args, exc=exc, g=g, **kwargs):
+                    self.machine.ram = 2047
+                    with self.assertRaises(ResourceError):
+                        g.sample(monitor=True)
+                    raise exc(CANARY)
+
+                self.load.side_effect = interrupt
+                with patch.object(cli, "Guard", return_value=g):
+                    self.assertEqual(self.command(ok=False)["cause"], cause)
+
     def test_unconfirmed_stop(self):
         self.machine.guard.worker.join = lambda _: None
-        self.command(ok=False)
+        d = self.command(ok=False)["diagnostic"]
+        self.assertEqual(
+            d,
+            dict(phase="monitor_exit", point="during", source="foreground", reason="monitor_exit"),
+        )
+        (folder,) = self.store.iterdir()
+        self.assertEqual({p.name for p in folder.iterdir()}, {"observations.json"})
 
     def test_checkout_changed_before_seal(self):
         self.checkout.side_effect = [None, ValueError(CANARY)]
@@ -572,4 +783,17 @@ class Experiment(unittest.TestCase):
 
     def test_disk_drop_at_commit(self):
         self.machine.guard.disk = lambda: 31743 if self.machine.guard.exited else 31744
-        self.assertEqual(self.command(ok=False)["cause"], "resources")
+        d = self.command(ok=False)["diagnostic"]
+        self.assertEqual(
+            d,
+            dict(
+                phase="seal",
+                point="during",
+                source="closing",
+                reason="disk_floor",
+                available_mib=31743,
+                limit_mib=31744,
+            ),
+        )
+        (folder,) = self.store.iterdir()
+        self.assertEqual({p.name for p in folder.iterdir()}, {"observations.json", "pending.json"})

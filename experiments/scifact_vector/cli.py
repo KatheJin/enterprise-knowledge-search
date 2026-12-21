@@ -12,7 +12,7 @@ if __name__ == "__main__":
 
 from experiments.scifact_vector import record, source
 from experiments.scifact_vector.audit import ReproducibilityError
-from experiments.scifact_vector.guard import IMPORT, READ, RECORDS, Guard
+from experiments.scifact_vector.guard import IMPORT, READ, RECORDS, Guard, Phase, resource_line
 from experiments.scifact_vector.protocol import (
     RECIPE,
     RECIPE_SHA,
@@ -72,21 +72,28 @@ def execute(commit, run):
     checkout(commit)
     guard = Guard()
     with guard:
+        guard.set_phase(Phase.INPUT)
         guard.require(READ)
         snapshot = source.load()
         guard.require(0)
         if run is not None:
+            guard.set_phase(Phase.VERIFY)
             guard.require(RECORDS)
             result = record.audit(snapshot, commit, record.location(run))
         else:
+            guard.set_phase(Phase.OUTPUT)
             folder = record.create()
+            guard.set_phase(Phase.IMPORT)
             module, imports = timed(guard, IMPORT, backend)
+            guard.set_phase(Phase.LOAD)
             provider, load = module.verified_provider(guard)
             raw = module.measure(snapshot, provider, guard)
             del provider
+            guard.set_phase(Phase.RECORD)
             guard.require(RECORDS)
             raw.update(import_ns=imports, load_ns=load)
             expected = record.stage(snapshot, commit, folder, raw)
+            guard.set_phase(Phase.VERIFY)
             guard.require(RECORDS)
             verified = record.verify(snapshot, commit, folder)
             require(verified[0] == expected)
@@ -94,6 +101,7 @@ def execute(commit, run):
         checkout(commit)
     if run is not None:
         return result
+    guard.set_phase(Phase.SEAL)
     return record.seal(folder, verified, guard)
 
 
@@ -120,8 +128,8 @@ def main(args):
                     aggregate=summary,
                 )
             )
-    except ResourceError:
-        print('{"stage":"stopped","cause":"resources"}')
+    except ResourceError as error:
+        print(resource_line(error))
     except ReproducibilityError:
         print('{"stage":"stopped","cause":"reproducibility"}')
     except KeyboardInterrupt:

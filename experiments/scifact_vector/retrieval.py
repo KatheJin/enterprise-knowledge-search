@@ -8,7 +8,7 @@ from eks.bge_assets import BGE, MODEL_DIR
 from eks.bge_cpu import PACKAGES, PROFILE, BgeCpu, Limits
 from eks.embedding import exact_top_k
 
-from .guard import EXACT, IMPORT, INFERENCE, RECORDS
+from .guard import EXACT, IMPORT, INFERENCE, RECORDS, Phase
 from .protocol import BATCH, GROUPS, RECIPE, WIDTH, K, direct, require, timed, token_pair
 
 
@@ -45,7 +45,9 @@ def warm(provider, guard):
 
 
 def measure(snapshot, provider, guard):
+    guard.set_phase(Phase.WARMUP)
     warmup = warm(provider, guard)
+    guard.set_phase(Phase.DOCUMENTS)
     docs = snapshot.documents
     keys = tuple(doc.tie for doc in docs)
     mapping = {key: i for i, key in enumerate(keys)}
@@ -67,8 +69,10 @@ def measure(snapshot, provider, guard):
     comparisons = 0
     for name in GROUPS:
         for index, item in enumerate(snapshot.groups[name]):
+            guard.set_phase(Phase.QUERY)
             query, encoding = timed(guard, INFERENCE, provider.encode_query, item.text)
             pair = check(query, True)
+            guard.set_phase(Phase.SEARCH)
             ranked, search = timed(
                 guard, EXACT + RECORDS, exact_top_k, query.vector, vectors, keys, K
             )

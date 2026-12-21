@@ -1,6 +1,7 @@
 """No real resource counters, external files, or inference."""
 
 import io
+import json
 import math
 import os
 import stat
@@ -23,7 +24,14 @@ from experiments.scifact_vector.guard import (
     RESERVE,
     START,
     WAIT,
+    Failure,
     Guard,
+    GuardStop,
+    Origin,
+    Phase,
+    Point,
+    Reason,
+    resource_line,
 )
 from experiments.scifact_vector.protocol import direct, read, timed
 from tools.embedding_check import ResourceError
@@ -113,6 +121,14 @@ def test_observer_during_disk(extra, drop, allowed):
     assert published.is_set() and not guard.worker.is_alive()
     assert calls == ([drop] if allowed else [])
     assert guard.failed is not allowed
+    if allowed:
+        assert guard.first is None
+    elif drop < RESERVE:
+        assert guard.first.source is Origin.BACKGROUND
+        assert guard.first.reason is Reason.MEMORY and guard.first.value == drop
+    else:
+        assert guard.first.source is Origin.FOREGROUND
+        assert guard.first.reason is Reason.WAIT and guard.first.value == WAIT
 
 
 @pytest.mark.parametrize("at", [15, 31, 32])
@@ -157,6 +173,7 @@ def test_recovery_needs_new_admission(extra):
         g.pause = recover
         timed(g, extra, lambda: calls.append(machine.ram))
         assert calls == [4500] and g.waited == 31 and g.minimum == 2200
+        assert g.first is None
 
 
 @pytest.mark.parametrize("drop", [2200, 3900])
@@ -190,6 +207,14 @@ def test_wait_deadline():
     with pytest.raises(ResourceError), m.guard:
         pytest.fail()
     assert m.now == WAIT and m.guard.failed and not m.live
+    assert m.guard.first.fields() == dict(
+        phase="admission",
+        point="before",
+        source="foreground",
+        reason="wait_exhausted",
+        elapsed_ms=600000,
+        limit_ms=600000,
+    )
 
 
 @pytest.mark.parametrize(
@@ -247,6 +272,16 @@ def test_latched(failure):
         m.live = True
         g.require(0)
     assert m.guard.failed
+    expected = {
+        "disk": Reason.DISK,
+        "disk_error": Reason.COUNTER,
+        "ram": Reason.MEMORY,
+        "cancel": Reason.MONITOR,
+        "dead": Reason.MONITOR,
+        "stale": Reason.HEARTBEAT,
+        "slow": Reason.SAMPLE,
+    }
+    assert m.guard.first.reason is expected.get(failure, Reason.INVALID)
 
 
 def test_real_observer_synthetic_counters():
@@ -259,6 +294,7 @@ def test_real_observer_synthetic_counters():
     with pytest.raises(ResourceError), g:
         pytest.fail()
     assert g.failed and not g.worker.is_alive()
+    assert g.first.source is Origin.BACKGROUND and g.first.reason is Reason.COUNTER
 
 
 @pytest.mark.parametrize("phase", ["start", "join", "exit"])
@@ -274,6 +310,158 @@ def test_lifecycle(phase):
     with pytest.raises(RuntimeError), m.guard:
         pass
     assert m.guard.failed
+
+
+@pytest.mark.parametrize("delay", [2, 2.0001])
+@pytest.mark.parametrize("location", ["sample", "decision", "heartbeat"])
+def test_timing_diagnostics(location, delay):
+    m = Machine()
+    g = m.guard
+
+    def exercise():
+        with g:
+            g.set_phase(Phase.IMPORT)
+            if location == "sample":
+
+                def delayed():
+                    m.now += delay
+                    return FLOOR
+
+                g.disk = delayed
+            elif location == "decision":
+                sample = g.sample
+
+                def delayed(**kwargs):
+                    value = sample(**kwargs)
+                    m.now += delay
+                    return value
+
+                g.sample = delayed
+            else:
+                m.now += delay
+            g.require(IMPORT)
+            # Continue with fresh synthetic counters for normal shutdown.
+            if location == "decision":
+                g.sample = sample
+            g.disk = lambda: FLOOR
+
+    if delay == 2:
+        exercise()
+        assert g.first is None and g.exited
+    else:
+        with pytest.raises(GuardStop) as error:
+            exercise()
+        reason = {
+            "sample": "slow_sample",
+            "decision": "slow_decision",
+            "heartbeat": "stale_heartbeat",
+        }[location]
+        assert json.loads(resource_line(error.value))["diagnostic"] == dict(
+            reason=reason,
+            source="foreground",
+            phase="import",
+            point="before",
+            elapsed_ms=2001,
+            limit_ms=2000,
+        )
+
+
+def test_active_work_does_not_consume_wait_budget():
+    m = Machine()
+    with m.guard as g:
+        g.set_phase(Phase.DOCUMENTS)
+        for _ in range(WAIT + 1):
+            m.step(1)
+        g.require(INFERENCE)
+        assert g.waited == 30 and m.now > WAIT
+    assert g.exited and g.first is None
+
+
+def test_first_observation_survives_later_failures():
+    m = Machine()
+    with pytest.raises(GuardStop) as error, m.guard as g:
+        g.set_phase(Phase.LOAD)
+        g.require(IMPORT)
+        m.ram = 2047.75
+        with pytest.raises(GuardStop):
+            g.sample(monitor=True)
+        m.ram = START
+        g.set_phase(Phase.RECORD)
+        g.fail()
+        m.free = 0
+        g.worker.join = Mock(side_effect=RuntimeError(CANARY))
+        g.require(0)
+    assert error.value.failure is g.first
+    assert g.first.fields() == dict(
+        phase="model_load",
+        point="during",
+        source="background",
+        reason="memory_floor",
+        available_mib=2047,
+        limit_mib=2048,
+    )
+
+
+@pytest.mark.parametrize(
+    "field,bad",
+    [
+        ("phase", CANARY),
+        ("point", CANARY),
+        ("source", CANARY),
+        ("reason", CANARY),
+        ("value", CANARY),
+        ("value", True),
+        ("value", -1),
+        ("value", math.nan),
+        ("value", math.inf),
+        ("value", 2**53),
+    ],
+)
+def test_malformed_snapshot_never_reaches_stdout(field, bad):
+    values = dict(
+        phase=Phase.INPUT,
+        point=Point.BEFORE,
+        source=Origin.FOREGROUND,
+        reason=Reason.MEMORY,
+        value=2047,
+    )
+    values[field] = bad
+    assert_resource_fallback(GuardStop(Failure(**values)))
+
+
+def assert_resource_fallback(error):
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        patch.object(cli, "execute", side_effect=error),
+        redirect_stdout(out),
+        redirect_stderr(err),
+    ):
+        assert cli.main(["run", "--commit", SHA]) == 1
+    assert out.getvalue() == '{"stage":"stopped","cause":"resources"}\n'
+    assert not err.getvalue()
+
+
+def test_unknown_failure_and_rendering_error():
+    m = Machine()
+    m.guard.fail()
+    with pytest.raises(GuardStop) as error:
+        m.guard.check()
+    assert json.loads(resource_line(error.value))["diagnostic"] == dict(
+        phase="admission", point="before", source="foreground", reason="unknown"
+    )
+    with patch.object(Failure, "fields", side_effect=OSError(CANARY)):
+        assert_resource_fallback(error.value)
+    assert_resource_fallback(ResourceError(CANARY))
+
+
+def test_snapshot_capture_failure_still_latches():
+    g = Machine().guard
+    with patch("experiments.scifact_vector.guard.Failure", side_effect=MemoryError(CANARY)):
+        g.fail(Reason.DISK)
+    assert g.failed and g.first is None
+    with pytest.raises(GuardStop) as error:
+        g.check()
+    assert_resource_fallback(error.value)
 
 
 def test_files(tmp_path):

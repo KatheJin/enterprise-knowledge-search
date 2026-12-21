@@ -58,6 +58,21 @@ Each foreground admission starts a new observation interval. While the foregroun
 
 Sampling cannot reserve memory or guarantee immediate cancellation inside native code. Python audit hooks block selected socket operations. They cannot guarantee native network isolation. Preserve offline settings, telemetry disablement and the trusted local checkout. Path checks assume no hostile concurrent filesystem writer.
 
+### Resource stop diagnostics
+
+A guard stop still exits with code 1 and emits one JSON line with `stage=stopped` and `cause=resources`. Only this line can include a `diagnostic` object. The guard latches its first failure and the active context together under the publication lock. A later foreground check, recovery or cleanup cannot replace it. The context describes detection. It cannot establish when the problem began or which component caused it.
+
+| Field | Allowed values or meaning |
+| --- | --- |
+| `phase` | `admission`, `input`, `output_setup`, `import`, `model_load`, `warmup`, `document_encoding`, `query_encoding`, `search`, `record`, `verify`, `monitor_exit`, `seal` |
+| `point` | `before` for admission or a stage gate, `during` for active work, `after` for the return check |
+| `source` | `foreground`, `background` or `closing` for the final sample after monitor shutdown |
+| `reason` | `memory_floor`, `disk_floor`, `wait_exhausted`, `invalid_reading`, `counter_error`, `slow_sample`, `slow_decision`, `stale_heartbeat`, `monitor_unavailable`, `monitor_exit` or `unknown` |
+
+Floor failures report the triggering `available_mib` rounded down and `limit_mib`. The time reasons report `elapsed_ms` rounded up and `limit_ms` for cumulative waiting, a sample, a decision or the last heartbeat gap, respectively. Active work does not consume the wait budget. Diagnostic rounding happens after the original checks. Other reasons omit numbers. The guard takes no extra sample and never substitutes a historical minimum.
+
+The CLI formats the snapshot outside the lock. Invalid or unavailable diagnostics fall back to the original two-field resource stop. A native counter exception on the foreground path keeps its ordinary exception handling. A background counter exception can surface via the latched guard. Cancellation, reproducibility failures and other rejections retain their separate outputs. No diagnostic file, per-request progress, exception detail or partial score is emitted. The success and audit contracts are unchanged.
+
 ## Private records and replay
 
 The only output root is Git-ignored `artifacts/scifact-vector-020b3/`. Use a fresh exclusive random directory per invocation of `run`. Never resume or splice runs. Keep vectors in memory. Private `observations.json` binds the identities, token counts, nanosecond durations, group and zero-based query ordinal, ten zero-based physical document positions per ID, counts and summary. It remains `complete=false`. Never share the ordinal ledger, inputs, labels, individual timings or paths.
