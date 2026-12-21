@@ -1,0 +1,83 @@
+name: eks-vector-lab
+services:
+  postgres:
+    image: docker.io/pgvector/pgvector:1.0.0-pg16-bookworm@sha256:528ab4ba04e040144feb324be63a80898e46dc33d60b36f974f7366bf89845be
+    platform: linux/amd64
+    pull_policy: never
+    container_name: eks-vector-lab-postgres-1
+    restart: "no"
+    cpus: 1
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    environment:
+      POSTGRES_DB: eks_vector_lab
+      POSTGRES_USER: lab_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --encoding=UTF8 --locale=C"
+    labels:
+      eks.lab.instance: ${LAB_INSTANCE:?missing lab identity}
+    secrets: [bootstrap]
+    ports: ["127.0.0.1:5434:5432"]
+    networks: [database]
+    volumes:
+      - type: volume
+        source: pgdata
+        target: /var/lib/postgresql/data
+        volume:
+          nocopy: true
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=12
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - max_parallel_workers=0
+      - -c
+      - max_wal_size=128MB
+      - -c
+      - statement_timeout=5s
+      - -c
+      - lock_timeout=2s
+      - -c
+      - idle_in_transaction_session_timeout=15s
+      - -c
+      - log_statement=none
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_min_messages=fatal
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
+      - log_min_duration_statement=-1
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "eks_vector_lab", "-U", "lab_bootstrap"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+secrets:
+  bootstrap:
+    file: ../../.eks-vector-lab-secrets/bootstrap
+networks:
+  database:
+    name: eks-vector-lab_database
+    labels:
+      eks.lab.instance: ${LAB_INSTANCE:?missing lab identity}
+    ipam:
+      config:
+        - subnet: 10.246.211.0/28
+volumes:
+  pgdata:
+    name: eks-vector-lab_pgdata
+    labels:
+      eks.lab.instance: ${LAB_INSTANCE:?missing lab identity}

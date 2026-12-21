@@ -1,0 +1,55 @@
+name: Linux pgvector Functional Qualification
+
+'on':
+  pull_request:
+    branches: [main]
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  functional:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'labeled' &&
+      github.repository == 'KatheJin/enterprise-knowledge-search' &&
+      github.repository_id == '1494951939' &&
+      github.repository_owner_id == '195938572' &&
+      github.event.repository.private == false &&
+      github.event.number == 17 &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.head.repo.id == 1494951939 &&
+      github.event.pull_request.base.repo.id == 1494951939 &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.head_ref == 'codex/pgvector-exact-qualification' &&
+      github.base_ref == 'main' &&
+      github.event.pull_request.base.sha == '795599578fd152b77b772eef75972b510184e46d' &&
+      github.actor == 'KatheJin' &&
+      github.actor_id == '195938572' &&
+      github.triggering_actor == 'KatheJin' &&
+      github.event.sender.id == 195938572 &&
+      github.event.sender.type == 'User' &&
+      github.run_number == '1' &&
+      github.run_attempt == '1' &&
+      github.event.label.name == format('qf-{0}-{1}', github.run_number, github.event.pull_request.head.sha)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: pgvector-functional-pr-17
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          check-latest: false
+          cache: ''
+      - name: Linux pgvector Functional Qualification
+        timeout-minutes: 37
+        run: python -I -B -S experiments/pgvector/functional.py
