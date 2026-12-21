@@ -4,7 +4,9 @@
 
 **020B-2B implementation, 2026-12-17.** [Stage A evidence and Stage B resource stop](../reports/pgvector-exact.md). The owner authorized a single retained cluster and synthetic fixtures exclusively in identity-verified `eks_vector_lab`. The existing application provisioner stays restricted to `eks_test`. The [existing authority](../security/threat-model.md) and [independent generation rules](index-lifecycle.md) remain in force. Production topology remains open.
 
-**020B-2D.4 under review.** The [hosted preflight](../reports/pgvector-preflight.md) passed. The [disposable Linux database path](pgvector-linux-ci.md) has only offline evidence. The retained Windows lab, its local resource policy, its partial results and its commands remain independent. The isolation table below describes the local lab. Both full qualifications remain **PENDING**.
+**020B-2D.4 · Linux Functional Qualification PASS.** On 2026-12-19 the [hosted trial](../reports/pgvector-functional.md) completed both synthetic stages, the live reader/publisher checks and the independent audit on one disposable instance. The [Linux execution contract](pgvector-linux-ci.md) covers that run and its separate [preflight](../reports/pgvector-preflight.md).
+
+**Windows Hardware Qualification PENDING.** Stage A passed on the retained Windows instance. The run remains `stopped` before Stage B, and [later admission checks](../reports/pgvector-resume.md) did not start another database trial. Keep the instance, volume, credentials, records and local thresholds unchanged. Windows qualification is independent of the merge decision for PR #17.
 
 ### Implemented controls and refinements
 
@@ -17,7 +19,7 @@
 
 ### 020B-2C retained-instance qualification
 
-The repeat uses the original `lab_0001` source, existing Docker resources and credentials. Use `.venv\Scripts\python.exe -m experiments.pgvector.cli check-resume` from the repository root to examine the stopped target without starting it. This checks the local Desktop context and running guest, labels and instance nonce, image and storage identity, stopped exit status, distinct local secret files, port, routes, caps and resource headroom. Server authentication, the database marker, schema hash and role privileges can only be verified after a separately admitted startup. Do not recreate a missing resource or repair a mismatch.
+Any separately authorized Windows repeat must use the original `lab_0001` source, existing Docker resources and credentials. Use `.venv\Scripts\python.exe -m experiments.pgvector.cli check-resume` from the repository root to examine the stopped target without starting it. This checks the local Desktop context and running guest, labels and instance nonce, image and storage identity, stopped exit status, distinct local secret files, port, routes, caps and resource headroom. Server authentication, the database marker, schema hash and role privileges can only be verified after a separately admitted startup. Do not recreate a missing resource or repair a mismatch.
 
 For a complete run require a clean approved commit and green CI, then one stability window of 31 Windows readings one second apart, all at least 4,352 MiB. Repeat the identity and resource checks before starting. The existing guest, Docker and disk limits are independent. The monitor serializes foreground checks, background samples, failure latching, snapshots and the stage transition under one reentrant lock. Stage counters are separate from cumulative counters. CPU time uses differences between cgroup samples. Memory and growth figures are sampled extrema. Neither sampling nor the final decision reserves OS memory.
 
@@ -34,6 +36,8 @@ The offline auditor reads numbered checkpoints, rejects gaps, and reconciles bot
 For each 100-request bucket, singleton order and set counts must agree. Returning all eligible candidates requires 100 set matches, including 33 candidates at K=50. Exactly zero maximum distance error with the shared tie key requires exact order. The numerical near-tie rule still applies for nonzero error. The first Stage B WAL position must be at least the last Stage A position on this continuous instance.
 
 ## 1. Isolation contract
+
+The table records the original Windows deployment plan. First-use steps apply only to initial provisioning. The retained instance follows the reuse checks above. Section 2 describes the design that led to `lab_0001`. The implemented controls and [SQL revision](../../experiments/pgvector/lab_0001.sql) define the actual lab.
 
 | Boundary | Proposed value or constraint |
 | --- | --- |
@@ -77,7 +81,7 @@ For future chunks introduce a separate projection keyed by version, chunk recipe
 
 Use SHA-256 over ASCII `eks-embedding-profile-v1`, one zero byte and the UTF-8 encoding of the following contract. Serialize exactly as CPython 3.12 `json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))` with no trailing newline. Permit only schema-defined string keys, valid Unicode strings, integers, booleans, nulls and ordered arrays/objects. Preserve case, spaces and array order. Reject duplicate or unknown keys, missing fields, floats and invalid Unicode. Represent fractional configuration using schema-defined decimal strings. Store the binary digest and display lowercase hex. Verify independently on write, build, publish and query.
 
-The entire synthetic profile for this proposal has the following canonical bytes.
+The frozen synthetic profile has the following canonical bytes.
 
 ```json
 {"dimensions":384,"distance":"cosine","dtype":"float32-le","generator":"pcg64-normal-v1","kind":"synthetic","normalization":"l2-f64-to-f32","numpy":"2.5.5","schema":1,"unit":"document"}
@@ -89,7 +93,7 @@ A future model-specific schema must discriminate its kind and include repository
 
 ## 3. Exact search acceptance contract
 
-**Proposed freeze before execution.** Review and commit the protocol, fixture generator, oracle, error limits, expected shape counts and runtime pins before any qualification. Record a clean commit, dependencies, image index and manifest, actual server and extension versions, profile and input digests, hardware, locale and thread limits. Changes require a new run identity and prior review. Keep failed and partial attempts distinct.
+**Frozen synthetic protocol.** The [generator](../../experiments/pgvector/math_worker.py), [oracle](../../experiments/pgvector/contract.py) and [audit](../../experiments/pgvector/audit.py) define the inputs, comparison rules and acceptance counts used in the Linux run. Record the clean commit, dependencies, image index and manifest, server and extension versions, profile and input digests, hardware, locale and thread limits in the run record as specified by the platform. Changes require a new run identity and prior review. Keep failed and partial attempts distinct.
 
 ### Generated workload
 
@@ -103,12 +107,14 @@ A future model-specific schema must discriminate its kind and include repository
 
 Use [the NumPy reference](../../eks/embedding.py) on exactly the FP32 bytes seen by PostgreSQL, promote to FP64, normalize each row independently and compute `1 − clip(dot, −1, 1)`. The lab uses pgvector [cosine distance](https://github.com/pgvector/pgvector/blob/v1.0.0/README.md#querying) (`<=>`) over the entire authorized relation. No approximate index, reranking or candidate cap before scoring. Sort both sides by raw distance ascending, then by a unique stable tie key ascending. Derive the tie as lowercase SHA-256 hex of the ASCII string `eks-lab-doc-v1/` followed by the zero-padded eight-digit synthetic logical ordinal. Reject collisions within a snapshot. PostgreSQL C collation and Python code-point order agree for these ASCII keys. No insertion order, random UUID or physical row order.
 
-Propose **absolute distance error ε = 1e-5**, zero relative tolerance, for every eligible pair. The [1.0.0 inner loop](https://github.com/pgvector/pgvector/blob/v1.0.0/src/vecutils.c#L44-L59) accumulates products and squared norms in float and uses double for the division. The [distance wrapper](https://github.com/pgvector/pgvector/blob/v1.0.0/src/vector.c#L605-L633) clamps similarity. At 384 dimensions the textbook sequential summation factor `384u/(1−384u)` with `u = 2^-24` is about `2.29e-5`. That factor alone is neither the total cosine error nor a typical measured error. Vectorization, reduction order and cancellation matter. For these unit vectors `1e-5` is a deliberately strict experimental target. It has no worst-case guarantee. Freeze it before running. Stop and investigate any exceedance without widening the threshold in that run.
+Require **absolute distance error ε = 1e-5** with zero relative tolerance for every eligible pair. The [1.0.0 inner loop](https://github.com/pgvector/pgvector/blob/v1.0.0/src/vecutils.c#L44-L59) accumulates products and squared norms in float and uses double for the division. The [distance wrapper](https://github.com/pgvector/pgvector/blob/v1.0.0/src/vector.c#L605-L633) clamps similarity. At 384 dimensions the textbook sequential summation factor `384u/(1−384u)` with `u = 2^-24` is about `2.29e-5`. That factor alone is neither the total cosine error nor a typical measured error. Vectorization, reduction order and cancellation matter. For these unit vectors `1e-5` is a deliberately strict experimental target. It has no worst-case guarantee. Stop and investigate any exceedance without widening the threshold in that run.
 
 - On a frozen fixture compare all eligible distances through a test-only diagnostic with the identical authorized relation, separate from runtime privileges. Verify unique keys, exact domain and finite scores in [0, 2]. Compare the actual limited service page to the prefix of the full database order, including distances. Keep per-pair data in memory.
 - Require exactly `min(K, eligible_count)` distinct correct-version results. Check full ordered equality against the oracle and count all departures. With no ambiguous pair, require identical order and membership. For any inversion or exchanged boundary pair, a reference gap **above 2ε** fails. If both endpoints can move by ε, a gap of at most 2ε can invert. Check pairs directly, never chain a tolerance group or round before sorting.
 - At the boundary let b be the reference distance at K when at least K are eligible. Every reference row closer than `b − 2ε` must appear, none farther than `b + 2ε` may appear. Also test every omitted-versus-included inversion against the pairwise rule. A numerical near tie can pass tolerance only if every distance passes and each engine repeats its own deterministic order. Report these separately from exact matches. Duplicate-byte fixtures must follow the same tie order and select the same keys even at K. An incorrect eligible set, unauthorized key, duplicate result or stale version is never a numerical exception.
 - Report count, maximum and percentile absolute errors, exact ordered matches, exact set matches, near-tie-only differences by K, failures and repeatability. Keep failures in the denominator. Record load time, authorized service latency, SQL execution separately, rows, generation count, WAL and peak resources. No claim about relevance or real-corpus latency.
+
+The reporting requirements above describe the original measurement plan. The [hosted disclosure rules](pgvector-linux-ci.md#evidence-and-disclosure) restrict the public result to the verdict and five validated counters. The Windows report retains its own measurements.
 
 ## 4. Live authority and generation lifecycle
 
