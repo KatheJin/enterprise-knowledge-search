@@ -297,6 +297,74 @@ def test_real_observer_synthetic_counters():
     assert g.first.source is Origin.BACKGROUND and g.first.reason is Reason.COUNTER
 
 
+@pytest.mark.parametrize("publish", [False, True])
+def test_exit_heartbeat_publication(publish):
+    comparing = Event()
+    probed = Event()
+    now = 30.0
+    comparisons = []
+
+    class Observed(Guard):
+        def fresh(self, now):
+            if self.phase is Phase.EXIT and self.point is Point.DURING:
+                comparing.set()
+                if publish:
+                    assert probed.wait(3)
+                comparisons.append((now, self.beat))
+            super().fresh(now)
+
+        def sample(self, *, monitor=False, **kwargs):
+            nonlocal now
+            if monitor and publish and self.ready.is_set() and not probed.is_set():
+                assert comparing.wait(3)
+                now += 0.05
+                if self.lock.acquire(blocking=False):
+                    self.lock.release()
+                    value = super().sample(monitor=True)
+                    probed.set()
+                    return value
+                # Let the foreground finish before trying to publish under its lock.
+                probed.set()
+            return super().sample(monitor=monitor, **kwargs)
+
+    g = Observed(memory=lambda: (START, 100, 80), disk=lambda: FLOOR, clock=lambda: now)
+    try:
+        with patch.object(g, "admit"), g:
+            assert g.worker.is_alive()
+    except GuardStop as error:
+        pytest.fail(f"{comparisons}: {error.failure.fields()}")
+    finally:
+        assert g.exited and not g.worker.is_alive()
+    assert comparisons == [(30.0, 30.0)]
+    assert g.beat == (30.05 if publish else 30.0)
+    assert not g.failed and g.first is None
+
+
+@pytest.mark.parametrize(
+    "delta,reason", [(-0.05, Reason.INVALID), (2, None), (2.0001, Reason.HEARTBEAT)]
+)
+def test_exit_clock_boundaries(delta, reason):
+    m = Machine()
+    g = m.guard
+
+    def clock():
+        if g.phase is Phase.EXIT and g.point is Point.DURING:
+            return m.now + delta
+        return m.now
+
+    g.clock = clock
+    if reason is None:
+        with g:
+            pass
+        assert g.first is None
+    else:
+        with pytest.raises(GuardStop), g:
+            pass
+        assert g.first.phase is Phase.EXIT and g.first.point is Point.DURING
+        assert g.first.reason is reason
+    assert g.exited and not g.worker.is_alive()
+
+
 @pytest.mark.parametrize("phase", ["start", "join", "exit"])
 def test_lifecycle(phase):
     m = Machine()

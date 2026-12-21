@@ -271,7 +271,8 @@ class Guard(Budget):
                 self.fail()
             else:
                 self.require(0)
-                self.fresh(self.clock())
+                with self.lock:
+                    self.fresh(self.clock())
         finally:
             self.shutdown()
         if kind is None:
