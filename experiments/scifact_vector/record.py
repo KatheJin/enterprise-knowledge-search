@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from tools.retrieval_metrics import SEED
 
-from .audit import replay
+from .audit import ReproducibilityError, replay
 from .guard import resources
 from .protocol import RECIPE, RECIPE_SHA, STORE, digest, direct, encode, parse, read, require
 
@@ -63,17 +63,42 @@ def candidate(snapshot, commit, folder, raw):
     )
 
 
+def stage(snapshot, commit, folder, raw):
+    path = folder / "observations.json"
+    try:
+        data = candidate(snapshot, commit, folder, raw)
+    except ReproducibilityError:
+        write(
+            path,
+            dict(
+                complete=False, identity=identity(snapshot, commit, folder), cause="reproducibility"
+            ),
+        )
+        raise
+    write(path, data)
+    return digest(encode(data))
+
+
 def verify(snapshot, commit, folder):
     data = read(folder / "observations.json", LIMIT)
-    rebuilt = candidate(snapshot, commit, folder, parse(data)["observations"])
+    raw = parse(data)["observations"]
+    rebuilt = candidate(snapshot, commit, folder, raw)
     require(encode(rebuilt) == data)
-    return digest(data), rebuilt["aggregate"]
+    # Replay has checked every interval. These serial calls exclude waits and scoring.
+    measured_ns = (
+        raw["import_ns"]
+        + raw["load_ns"]
+        + raw["warmup_ns"]
+        + sum(raw["batches_ns"])
+        + sum(encode_ns + search_ns for _, _, _, encode_ns, search_ns, _ in raw["queries"])
+    )
+    return digest(data), rebuilt["aggregate"], measured_ns
 
 
-def receipt(sha, summary, evidence):
+def receipt(sha, summary, measured_ns, evidence):
     # Heavy import, load, two warm-ups, each batch, then encode + scan per ID.
     calls = 4 + summary["documents"]["batches"]["count"] + 2 * summary["queries"]
-    extrema = resources(evidence, calls)
+    extrema = resources(evidence, calls, measured_ns)
     payload = dict(
         complete=True,
         observations_sha256=sha,

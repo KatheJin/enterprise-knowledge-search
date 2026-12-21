@@ -9,6 +9,10 @@ from tools.retrieval_metrics import METRICS, aggregate, timing
 from .protocol import BASELINES, BATCH, GROUPS, K, require, token_pair
 
 
+class ReproducibilityError(ValueError):
+    """Independent executions of identical text disagree under the frozen recipe."""
+
+
 def token_stats(pairs, query):
     for pair in pairs:
         token_pair(pair, query)
@@ -74,6 +78,7 @@ def replay(snapshot, raw):
     ledger = raw["queries"]
     require(type(ledger) is list and len(ledger) == sum(size for size, _ in snapshot.pins.groups))
     ranking = sha256()
+    repeated = {}
     offset = positions = 0
     results = {}
     for name, (size, _) in zip(GROUPS, snapshot.pins.groups, strict=True):
@@ -92,6 +97,11 @@ def replay(snapshot, raw):
             require(all(type(j) is int and 0 <= j < n for j in order))
             ranked = [docs[j].key for j in order]
             require(len(set(ranked)) == K)
+            # Compare only replay evidence. Each ID retains its own timing and labels.
+            token_pair(pair, True)
+            evidence = (pair, order)
+            if repeated.setdefault(item.text, evidence) != evidence:
+                raise ReproducibilityError
             ranking.update(json.dumps([name, item.key, ranked]).encode() + b"\n")
             tokens.append(pair)
             encoding.append(duration(enc))

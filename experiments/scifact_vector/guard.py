@@ -2,6 +2,7 @@
 
 import math
 import shutil
+from contextlib import contextmanager
 from threading import Event, RLock, Thread
 from time import monotonic, sleep
 
@@ -35,6 +36,7 @@ class Guard(Budget):
         self.exited = False
         self.samples = self.ticks = self.dips = 0
         self.disk_min = math.inf
+        self.overlap_min = math.inf
         self.waited = 0.0
         self.window = []
         self.admitted = None
@@ -77,6 +79,7 @@ class Guard(Budget):
                 if monitor:
                     self.beat = now
                     self.ticks += 1
+                    self.overlap_min = min(self.overlap_min, int(available))
                 else:
                     self.fresh(now)
                 self.samples += 1
@@ -144,14 +147,27 @@ class Guard(Budget):
                 max_private_mib=self.private,
             )
 
+    @contextmanager
+    def _decision(self):
+        """One foreground caller. Include every observer publication up to the decision."""
+        with self.lock:
+            self.overlap_min = math.inf
+            before = self.clock()
+        value = self.sample()  # Both counters run unlocked, including slow disk I/O.
+        with self.lock:
+            now = self.clock()
+            self.ensure(0 <= now - before <= STALE)
+            self.fresh(now)
+            # Only update admission state under this lock. Never sleep or run work here.
+            yield min(value, self.overlap_min), now
+
     def admit(self):
         start = self.clock()
         dips = self.dips
         while True:
-            value = self.sample()
-            elapsed = self.clock() - start
-            self.ensure(0 <= elapsed <= WAIT)
-            with self.lock:
+            with self._decision() as (value, now):
+                elapsed = now - start
+                self.ensure(0 <= elapsed <= WAIT)
                 if dips != self.dips:
                     self.window.clear()
                     dips = self.dips
@@ -159,7 +175,6 @@ class Guard(Budget):
                     if len(self.window) == WINDOW:
                         self.admitted = value
                         self.waited = elapsed
-                        self.fresh(self.clock())
                         self.initial = self.extrema()
                         return
                     self.window.append(value)
@@ -173,18 +188,17 @@ class Guard(Budget):
         start = self.clock()
         waiting = False
         while True:
-            value = self.sample()
-            elapsed = self.clock() - start
-            if waiting:
-                self.ensure(0 <= elapsed and self.waited + elapsed <= WAIT)
-            if value >= threshold:
+            with self._decision() as (value, now):
+                elapsed = now - start
                 if waiting:
-                    self.waited += elapsed
-                self.fresh(self.clock())
-                return value
-            waiting = True
-            remaining = WAIT - self.waited - elapsed
-            self.ensure(remaining > 0)
+                    self.ensure(0 <= elapsed and self.waited + elapsed <= WAIT)
+                if value >= threshold:
+                    if waiting:
+                        self.waited += elapsed
+                    return value
+                waiting = True
+                remaining = WAIT - self.waited - elapsed
+                self.ensure(remaining > 0)
             self.pause(min(1, remaining))
 
     def evidence(self):
@@ -198,7 +212,7 @@ class Guard(Budget):
         )
 
 
-def resources(data, calls):
+def resources(data, calls, measured_ns):
     """Validate private observations. Expose extrema and counts only."""
     keys = {
         "samples",
@@ -230,6 +244,9 @@ def resources(data, calls):
     foreground = initial["samples"] - initial["ticks"]
     require(initial["ticks"] * STALE >= WINDOW - 1 and foreground >= WINDOW + 1)
     require(data["samples"] - data["ticks"] >= foreground + 2 * calls)
+    # The last interval may end before another tick. Compare integer nanoseconds.
+    intervals = data["ticks"] - initial["ticks"] + 1
+    require(type(measured_ns) is int and 0 < measured_ns <= intervals * STALE * 1_000_000_000)
     return dict(
         stability_min_mib=minimum, admitted=data["admitted"], **{k: data[k] for k in sorted(keys)}
     )

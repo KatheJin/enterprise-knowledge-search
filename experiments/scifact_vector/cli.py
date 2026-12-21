@@ -11,6 +11,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from experiments.scifact_vector import record, source
+from experiments.scifact_vector.audit import ReproducibilityError
 from experiments.scifact_vector.guard import IMPORT, READ, RECORDS, Guard
 from experiments.scifact_vector.protocol import (
     RECIPE,
@@ -85,11 +86,10 @@ def execute(commit, run):
             del provider
             guard.require(RECORDS)
             raw.update(import_ns=imports, load_ns=load)
-            data = record.candidate(snapshot, commit, folder, raw)
-            record.write(folder / "observations.json", data)
+            expected = record.stage(snapshot, commit, folder, raw)
             guard.require(RECORDS)
             verified = record.verify(snapshot, commit, folder)
-            require(verified[0] == digest(encode(data)))
+            require(verified[0] == expected)
         guard.require(0)
         checkout(commit)
     if run is not None:
@@ -122,6 +122,8 @@ def main(args):
             )
     except ResourceError:
         print('{"stage":"stopped","cause":"resources"}')
+    except ReproducibilityError:
+        print('{"stage":"stopped","cause":"reproducibility"}')
     except KeyboardInterrupt:
         print('{"stage":"stopped","cause":"cancelled"}')
     except BaseException:

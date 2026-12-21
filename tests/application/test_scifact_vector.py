@@ -6,7 +6,7 @@ import math
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,8 +25,8 @@ from test_embedding import Session, Tokenizer
 
 from eks.embedding import Encoding, exact_top_k
 from experiments.scifact_vector import cli, record, retrieval, source
-from experiments.scifact_vector.audit import replay
-from experiments.scifact_vector.guard import START
+from experiments.scifact_vector.audit import ReproducibilityError, replay
+from experiments.scifact_vector.guard import STALE, START
 from experiments.scifact_vector.protocol import (
     GROUPS,
     PREFIX,
@@ -340,6 +340,172 @@ class Experiment(unittest.TestCase):
         marker.unlink()
         with self.assertRaises(FileNotFoundError):
             record.audit(self.snapshot, COMMIT, folder)
+
+    def test_missing_heartbeats_after_long_load(self):
+        def load(**kwargs):
+            for _ in range(10):
+                self.machine.step(1)
+            return self.provider
+
+        self.load.side_effect = load
+        clock = iter(range(100))
+        with patch(
+            "experiments.scifact_vector.protocol.perf_counter_ns",
+            side_effect=lambda: self.machine.now * 10**9 + next(clock),
+        ):
+            result, folder, data = self.run_once()
+        self.assertGreaterEqual(data["observations"]["load_ns"], 10**10)
+        self.assertEqual(record.audit(self.snapshot, COMMIT, folder), result)
+        marker = folder / "complete.json"
+        proof = parse(marker.read_bytes())
+        evidence = proof["payload"]["resources"]
+        self.assertEqual(evidence["ticks"] - evidence["initial"]["ticks"], 10)
+        evidence["ticks"] = evidence["initial"]["ticks"]
+        proof["sha256"] = digest(encode(proof["payload"]))
+        marker.write_bytes(encode(proof))
+        with self.assertRaises(ValueError):
+            record.audit(self.snapshot, COMMIT, folder)
+        with self.assertRaises(ValueError):
+            record.receipt(*record.verify(self.snapshot, COMMIT, folder), evidence)
+
+    def test_no_seal_without_sufficient_ticks(self):
+        # Sixteen small timed calls accumulate beyond two seconds without a tick.
+        with patch(
+            "experiments.scifact_vector.protocol.perf_counter_ns",
+            side_effect=range(0, 10**10, 150_000_000),
+        ):
+            self.command(ok=False)
+        (folder,) = self.store.iterdir()
+        self.assertFalse(parse((folder / "observations.json").read_bytes())["complete"])
+        self.assertFalse((folder / "pending.json").exists())
+
+    def test_serial_duration_bounds(self):
+        _, folder, data = self.run_once()
+        raw = data["observations"]
+        evidence = parse((folder / "complete.json").read_bytes())["payload"]["resources"]
+        # 3 setup intervals, 4 batches and 8 query intervals. No single term exceeds STALE.
+        for ticks in (0, 1, 3):
+            evidence["ticks"] = evidence["initial"]["ticks"] + ticks
+            evidence["samples"] = evidence["initial"]["samples"] + 100 + ticks
+            for margin in (-1, 0, 1):
+                with self.subTest(ticks=ticks, margin=margin):
+                    total = (ticks + 1) * STALE * 10**9 + margin
+                    part, remainder = divmod(total, 15)
+                    raw.update(
+                        import_ns=part + remainder,
+                        load_ns=part,
+                        warmup_ns=part,
+                        batches_ns=[part] * 4,
+                    )
+                    for row in raw["queries"]:
+                        row[3:5] = [part, part]
+                    data["aggregate"] = replay(self.snapshot, raw)
+                    (folder / "observations.json").write_bytes(encode(data))
+                    verified = record.verify(self.snapshot, COMMIT, folder)
+                    if margin <= 0:
+                        record.receipt(*verified, evidence)
+                        if margin == 0 and ticks:
+                            fewer = dict(evidence, ticks=evidence["ticks"] - 1)
+                            with self.assertRaises(ValueError):
+                                record.receipt(*verified, fewer)
+                    else:
+                        with self.assertRaises(ValueError):
+                            record.receipt(*verified, evidence)
+
+    def divergent_provider(self, change):
+        original = self.provider.encode_query
+
+        def changed(text):
+            row = original(text)
+            if self.provider.queries.count(text) == 2:
+                if change == "tokens":
+                    return replace(row, original_tokens=514)
+                return replace(row, vector=unit(1))
+            return row
+
+        return changed
+
+    def check_divergence(self, change):
+        with (
+            patch.object(self.provider, "encode_query", self.divergent_provider(change)),
+            patch.object(retrieval, "exact_top_k", wraps=exact_top_k) as search,
+        ):
+            result = self.command(ok=False)
+        self.assertEqual(self.provider.queries.count("contrast 1"), 2)
+        self.assertEqual(search.call_count, 4)
+        self.assertEqual(result["cause"], "reproducibility")
+        (folder,) = self.store.iterdir()
+        data = parse((folder / "observations.json").read_bytes())
+        self.assertIs(data["complete"], False)
+        self.assertEqual(set(data), {"complete", "identity", "cause"})
+        self.assertEqual(data["cause"], "reproducibility")
+
+    def test_duplicate_tokens(self):
+        self.check_divergence("tokens")
+
+    def test_duplicate_vector(self):
+        self.check_divergence("vector")
+
+    def test_duplicate_replay_and_rehashed_files(self):
+        _, folder, data = self.run_once()
+        marker = folder / "complete.json"
+        proof = parse(marker.read_bytes())
+        dev = self.snapshot.groups["development"]
+        first, second = [i for i, q in enumerate(dev) if q.text == "contrast 1"]
+        self.assertNotEqual(dev[first].labels, dev[second].labels)
+        original = encode(data)
+        for change in ("original", "used", "swap", "set"):
+            with self.subTest(change=change):
+                data = parse(original)
+                raw = data["observations"]
+                row = raw["queries"][second]
+                order = row[-1]
+                match change:
+                    case "original":
+                        row[2] = [514, 512]
+                    case "used":
+                        row[2] = [511, 511]
+                    case "swap":
+                        order[:2] = order[1::-1]
+                    case "set":
+                        order[0] = next(i for i in range(15) if i not in order)
+                # Rebuild *all* other evidence with distinct input texts. Only
+                # the original snapshot's repeatability check can distinguish it.
+                for a, b in (("A", "a"), ("x", "x "), ("é", "e\u0301")):
+                    alternate = list(dev)
+                    alternate[first] = replace(dev[first], text=a)
+                    alternate[second] = replace(dev[second], text=b)
+                    snapshot = replace(
+                        self.snapshot,
+                        groups={**self.snapshot.groups, "development": tuple(alternate)},
+                    )
+                    data["aggregate"] = replay(snapshot, raw)
+                payload = proof["payload"]
+                payload["ranking_sha256"] = data["aggregate"]["ranking_sha256"]
+                payload["observations_sha256"] = digest(encode(data))
+                proof["sha256"] = digest(encode(payload))
+                marker.write_bytes(encode(proof))
+                (folder / "observations.json").write_bytes(encode(data))
+                with self.assertRaises(ReproducibilityError):
+                    replay(self.snapshot, raw)
+                with self.assertRaises(ReproducibilityError):
+                    record.audit(self.snapshot, COMMIT, folder)
+
+    def test_concurrent_drop_blocks_load_and_seal(self):
+        guard = self.machine.guard
+        disk = guard.disk
+
+        def drop():
+            guard.disk = disk
+            self.machine.ram = 2200
+            guard.sample(monitor=True)
+            return disk()
+
+        # Arm the decline just before the guarded model load.
+        retrieval.direct.side_effect = lambda _: setattr(guard, "disk", drop)
+        self.assertEqual(self.command(ok=False)["cause"], "resources")
+        self.load.assert_not_called()
+        self.assertEqual(self.machine.now, 600)
 
     def test_import_budget(self):
         def imported():

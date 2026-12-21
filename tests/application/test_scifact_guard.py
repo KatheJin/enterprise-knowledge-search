@@ -6,6 +6,7 @@ import os
 import stat
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from threading import Event, current_thread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -14,8 +15,17 @@ from scifact_clock import Machine
 from scifact_samples import CANARY
 
 from experiments.scifact_vector import cli, record
-from experiments.scifact_vector.guard import FLOOR, IMPORT, RESERVE, START, WAIT, Guard
-from experiments.scifact_vector.protocol import direct, read
+from experiments.scifact_vector.guard import (
+    FLOOR,
+    IMPORT,
+    INFERENCE,
+    READ,
+    RESERVE,
+    START,
+    WAIT,
+    Guard,
+)
+from experiments.scifact_vector.protocol import direct, read, timed
 from tools.embedding_check import ResourceError
 
 SHA = "1" * 40
@@ -48,6 +58,130 @@ def test_stability_reset(sample):
     with m.guard as g:
         assert g.window == [START] * 31 and m.now == (46 if sample == 16 else 61)
         assert g.minimum == 4351
+
+
+@pytest.mark.parametrize(
+    "extra,drop,allowed",
+    [
+        (READ, 2200, False),
+        (IMPORT, 2200, False),
+        (INFERENCE, 2200, False),
+        (IMPORT, 3900, True),
+        (IMPORT, 2047, False),
+    ],
+)
+def test_observer_during_disk(extra, drop, allowed):
+    # Real observer, synthetic seconds. Block only the foreground disk call.
+    tick = Event()
+    published = Event()
+    ram = 4500
+    now = 0
+    calls = []
+
+    class Observed(Guard):
+        def sample(self, *, monitor=False, **kwargs):
+            try:
+                return super().sample(monitor=monitor, **kwargs)
+            finally:
+                if monitor:
+                    if self.minimum <= drop:
+                        published.set()
+                    tick.set()
+
+    def step(seconds):
+        nonlocal now
+        now += seconds
+        tick.clear()
+        assert tick.wait(3)
+
+    def disk():
+        nonlocal ram
+        if current_thread() is not guard.worker and guard.admitted and ram == 4500:
+            ram = drop
+            assert published.wait(3)
+            assert guard.minimum == drop
+        return FLOOR
+
+    guard = Observed(memory=lambda: (ram, 100, 80), disk=disk, clock=lambda: now, pause=step)
+    try:
+        with guard:
+            assert guard.window == [4500] * 31 and guard.admitted == 4500
+            guard.waited = WAIT - 1
+            timed(guard, extra, lambda: calls.append(ram))
+    except ResourceError:
+        assert not allowed
+    assert published.is_set() and not guard.worker.is_alive()
+    assert calls == ([drop] if allowed else [])
+    assert guard.failed is not allowed
+
+
+@pytest.mark.parametrize("at", [15, 31, 32])
+def test_dip_inside_stability_read(at):
+    machine = Machine()
+    g = machine.guard
+    machine.ram = 4500
+    reads = 0
+
+    def disk():
+        nonlocal reads
+        reads += 1
+        if reads == (2 * at if at < 32 else 63):
+            machine.ram = 4300
+            g.sample(monitor=True)
+            machine.ram = 4400
+        return FLOOR
+
+    g.disk = disk
+    with g:
+        assert g.window == [4400] * 31 and g.admitted == 4400
+
+
+@pytest.mark.parametrize("extra", [READ, IMPORT, INFERENCE])
+def test_recovery_needs_new_admission(extra):
+    machine = Machine()
+    g = machine.guard
+    with g:
+
+        def disk():
+            g.disk = lambda: FLOOR
+            machine.ram = 2200
+            g.sample(monitor=True)
+            return FLOOR
+
+        def recover(seconds):
+            machine.ram = 4500
+            machine.step(seconds)
+
+        calls = []
+        g.disk = disk
+        g.pause = recover
+        timed(g, extra, lambda: calls.append(machine.ram))
+        assert calls == [4500] and g.waited == 31 and g.minimum == 2200
+
+
+@pytest.mark.parametrize("drop", [2200, 3900])
+def test_publication_between_sample_and_decision(drop):
+    machine = Machine()
+    with machine.guard as guard:
+        sample = guard.sample
+        injected = False
+
+        def interleaved(**kwargs):
+            nonlocal injected
+            value = sample(**kwargs)
+            if not kwargs and not injected:
+                injected = True
+                machine.ram = drop
+                sample(monitor=True)
+                machine.ram = 4500
+                sample(monitor=True)
+            return value
+
+        guard.sample = interleaved
+        calls = []
+        timed(guard, IMPORT, lambda: calls.append(machine.now))
+        # A later high tick cannot erase the dip. A healthy overlap needs no retry.
+        assert calls == [31 if drop == 2200 else 30]
 
 
 def test_wait_deadline():
