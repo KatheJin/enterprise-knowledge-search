@@ -1,6 +1,27 @@
 # SciFact single-document vector baseline
 
-**020B-3A · implementation and synthetic acceptance only.** Real SciFact vector quality, ranking SHA-256, token distributions, latency, throughput and resource peaks are **NOT RUN**. [Linux synthetic pgvector qualification](../reports/pgvector-functional.md) passed. Windows pgvector Hardware Qualification remains **PENDING**. Neither database participates here.
+**Task 020B-3 · Engineering PASS. Real vector quality PENDING.** [PR #18](https://github.com/KatheJin/enterprise-knowledge-search/pull/18) delivers an isolated evaluator. Both real Windows attempts stopped before completion. Product development can proceed independently under the [delivery plan](../../PLANS.md#independent-delivery-and-evaluation).
+
+## Engineering acceptance
+
+| Scope | Status | Evidence |
+| --- | --- | --- |
+| 020B-3A implementation | PASS | [Input projection, exact retrieval, scoring and replay](https://github.com/KatheJin/enterprise-knowledge-search/commit/4cd0ba4d7d4d445daaf74e7768ce48581b06e4fe) |
+| 020B-3A.1 review fixes | PASS | [Overlapping memory observations and record consistency](https://github.com/KatheJin/enterprise-knowledge-search/commit/427ee4cecb5f1a514ccbb514fed7769a2ea51bad) |
+| 020B-3B.1 stop diagnostics | PASS | [Preserve the first guard failure and its context](https://github.com/KatheJin/enterprise-knowledge-search/commit/3323dda0ecc96574ab91a471970c158d6dbbab34) |
+| 020B-3B.1.1 exit heartbeat fix | PASS | [Serialize the final freshness check with monitor updates](https://github.com/KatheJin/enterprise-knowledge-search/commit/65d4ed906150693367803bd666f10bc6e0e8699d) |
+| Synthetic regression | PASS | [Application](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/50811370879) and [Dataset audit](https://github.com/KatheJin/enterprise-knowledge-search/actions/runs/50811370948) at `65d4ed9` |
+
+The [Linux pgvector functional qualification](../reports/pgvector-functional.md) passed on synthetic vectors. Windows pgvector Hardware Qualification remains **PENDING**. Neither database participates in this evaluation. Product vector integration is **NOT IMPLEMENTED**.
+
+## Real evaluation
+
+| Windows attempt | Status | Recorded observation |
+| --- | --- | --- |
+| First | STOPPED / INCOMPLETE | The specific reason for the stop is unknown. |
+| Second | STOPPED / INCOMPLETE | The guard recorded `stale_heartbeat` during `model_load`. The detected gap was 8,954 ms against a 2,000 ms limit. The root cause is unknown. |
+
+The gap measures heartbeat freshness. It does not establish model load time or memory exhaustion. Neither attempt produced an accepted ranking digest, token distribution, quality score, latency, throughput or resource peak. **Real vector quality and independent replay of a completed real run remain PENDING.** A comparison with FTS and BM25 requires a fresh, separately authorized run and independent verification under the frozen protocol below.
 
 ## Decision and scope
 
@@ -94,4 +115,4 @@ $nonce = '<new-32-hex-directory-name>'
 .\.venv-embedding\Scripts\python.exe -I -B experiments\scifact_vector\cli.py audit --commit $reviewed --run $nonce
 ```
 
-For a stop or discrepancy, preserve the incomplete directory and request review. Publish only reviewed aggregates after independent replay. Real results remain **NOT RUN**.
+For a stop or discrepancy, preserve the incomplete directory and request review. Publish only reviewed aggregates after independent replay. The two incomplete attempts remain separate.
