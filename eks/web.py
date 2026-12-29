@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from threading import Lock
 from time import monotonic
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -20,8 +21,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from eks import bm25, evidence
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
+from eks.grounded import Busy, Changed, GroundedSearch, PrivateSource
 from eks.library import Assignment, Library
 from eks.local_library import BINDINGS, profile
+from eks.local_models import Models
+from eks.passages import DENSE, SPARSE, LimitReached, ModelUnavailable
 from eks.search import FTS, InvalidPage, SearchService
 from eks.search import Request as Search
 from eks.services import DocumentService
@@ -107,6 +111,14 @@ class Current(Body):
     version: UUID
 
 
+class PassageQuery(Body):
+    corpus: UUID
+    query: str = Field(min_length=1, max_length=512)
+    profile: Literal["tfidf-passages-v1", "local-dense-v1"] = SPARSE
+    hybrid: bool = Field(default=False, strict=True)
+    top_k: StrictInt = Field(default=5, ge=1, le=10)
+
+
 class Query(Body):
     corpus: UUID
     query: str = Field(max_length=2048)
@@ -154,6 +166,8 @@ def check_request(request: Request, port: int, managed=False):
 
 def install(app: FastAPI, settings: Settings, web: WebProfile):
     sessions = Sessions(web.proof)
+    models = Models.configured() if settings.environment == "development" else Models()
+    vectors = GroundedSearch(models)
 
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(InvalidPage)
@@ -207,6 +221,43 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
     @routes.get("/corpora")
     def corpora():
         return library().list()
+
+    @routes.get("/corpora/{corpus}/passages")
+    def capabilities(corpus: UUID):
+        source = PrivateSource(library(), corpus)
+        source.stamp()
+        return dict(semantic=bool(models.embedding), generate=bool(models.chat))
+
+    def retrieve(body, request, mode):
+        source = PrivateSource(library(), body.corpus)
+        if (body.profile == DENSE and not models.embedding) or (mode == "ask" and not models.chat):
+            raise HTTPException(503, "Local model unavailable")
+        try:
+            return vectors.run(
+                source, body, mode=mode, verify_session=lambda: sessions.verify(request)
+            )
+        except Busy:
+            raise HTTPException(429, "Another vector request is running") from None
+        except Changed:
+            raise HTTPException(409, "Refresh the library before searching again") from None
+        except LimitReached:
+            raise HTTPException(413, "Passage processing budget reached") from None
+        except ModelUnavailable:
+            raise HTTPException(
+                503, "Local model unavailable or output could not be verified"
+            ) from None
+
+    @routes.post("/vector/search")
+    def vector_search(body: PassageQuery, request: Request):
+        return retrieve(body, request, "search")
+
+    @routes.post("/extract")
+    def extract(body: PassageQuery, request: Request):
+        return retrieve(body, request, "extract")
+
+    @routes.post("/ask")
+    def ask(body: PassageQuery, request: Request):
+        return retrieve(body, request, "ask")
 
     @routes.get("/corpora/{corpus}")
     @routes.get("/corpora/{corpus}/index-status")
