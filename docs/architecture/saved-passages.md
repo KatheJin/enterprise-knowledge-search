@@ -36,3 +36,31 @@ Revision `0012_coverage` adds a stable, read-only overview. One authorized state
 Open file management to see the selected library, current and candidate sizes, verified progress and next action. Each step keeps the existing operator signature, database lease, fencing counter and snapshot checks. A failed or lost reply requires a fresh read. Pausing fences an in-flight completion. Uncommitted computation may repeat, committed files do not. Publication is a separate explicit decision.
 
 For handoff, pause and resume the same candidate in another authenticated operator window. Closing the browser cannot authorize more work. The isolated `experiments.workbench.takeover` protocol exercises a short-lived single-task driver with no keys or database access. It never calls the production operator. No durable delegable grant exists, so closed-page operation remains pending independent review. Run `python -m pytest -q tests/application/test_takeover.py`.
+
+## Bounded file experiment
+
+`eks.stream_index` requires explicit enablement in a trusted single-writer directory.
+There is no web route or default provider. Learned and generated vectors have
+distinct recipe identities. Neither can open the shelf's 256-bucket projection.
+A trusted adapter must supply the ordered membership snapshot, check live reads,
+hold its commit fence through the atomic link, and enforce resource and deadline
+checks. A lost receipt can replay the committed prefix without re-encoding it.
+A provider call without a durable batch has unknown outcome. This protocol
+does not promise exactly-once external calls, malicious filesystem resistance
+or durability of directory entries after sudden power loss.
+
+Only the next 1, 2, 4 or 8 positions enter an encoding batch. Each sealed block
+links its predecessor, version, offsets, page, text digest and FP32 payload to
+the recipe. Partial stores are ineligible for queries. Reuse checks the whole
+old chain, then compares positions in lockstep. Insertions may reduce reuse.
+Exact cosine scans authorized rows with one best passage per document and a
+bounded top K, then rechecks access. The verifier enumerates batch filenames.
+No full vector matrix is required outside the independent generated reference.
+
+Run `python -m experiments.workbench.stream_capacity 100 1` from a working
+tree with an ignored artifacts directory. Advance to 1000 and 5000 only after
+a successful smaller comparison and a fresh resource check. Trial identifiers
+are 1 through 3. The generated provider has 32 dimensions at batch size eight.
+The high-water measurement includes Python and imports, through the five
+repeated queries and before materializing the reference. Disk bytes cover
+one edited generation. These results describe local file costs only.
