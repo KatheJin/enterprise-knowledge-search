@@ -70,6 +70,10 @@ The [workbench preview](docs/architecture/vector-answers.md) adds a bounded in-m
 
 The [generated demonstration and evidence](docs/reports/vector-workbench.md) join the Task 021 operator and Task 022 passage interface. Review the forward guard function, signed command changes, multi-page evidence and hosted test results together. Keep the bounded PostgreSQL prototype isolated. Real models, semantic quality, retained database upgrades, hardware qualification and production vector storage remain independent gates.
 
+### Tasks 024 and 025 · Comparison, verification and saved passages
+
+The [review build](docs/reports/retrieval-workbench.md) adds paired rankings, checked citations, generated-only replay and a grouped evaluation. The [saved passage preview](docs/architecture/saved-passages.md) uses forward revision `0011_saved`, signed batches and current eligible exact search. Its operator switch defaults off. Require independent review of the migration, storage cost and deployment before enabling it on retained data. Synthetic quality and file timings cannot establish provider quality or large-database capacity. The original benchmark, hardware and model gates remain independent.
+
 ## Phase 2B — Multilingual & Cross-lingual Retrieval
 
 Follow the [language-agnostic architecture](docs/architecture/overview.md#language-agnostic-architecture). This is future retrieval work. The core model must preserve original Unicode and allow unknown language from its first implementation.

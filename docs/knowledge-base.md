@@ -4,7 +4,7 @@ Run the [development setup](development.md) including `python -m alembic upgrade
 
 ## Browser workflow
 
-Start with the [generated seven-format demo](reports/vector-workbench.md). This release requires `0010_review` and a matching browser build. Do not upgrade a retained installation without separate approval.
+Start with the [generated seven-format demo](reports/vector-workbench.md). See the [current signed workbench](reports/retrieval-workbench.md) for the comparison view and index preview. This release requires `0011_saved` and a matching browser build. Do not upgrade a retained installation without separate approval.
 
 Install the current Python lock, migrate and build the [React client](web-client.md). Ensure the configured port is free. A personal library can start without any benchmark credentials or datasets. On a new checkout pair once with `python -m tools.pair` and `python -m tools.workbench pair`. These commands reuse existing valid keys and reject malformed ones.
 

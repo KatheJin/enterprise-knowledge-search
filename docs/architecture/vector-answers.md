@@ -1,6 +1,6 @@
 # Private passage search and cited answers
 
-This workbench preview covers a single question over one authorized private knowledge base. FTS remains the initial method. The signed workbench now requires `0010_review`. See [the integration review](../reports/vector-workbench.md). The projection lives in one API process. It requires no pgvector extension or background worker.
+This workbench preview covers a single question over one authorized private knowledge base. FTS remains the initial method. The signed workbench requires `0011_saved`. See the [comparison, replay and qualification guide](../reports/retrieval-workbench.md). See [the integration review](../reports/vector-workbench.md). The projection lives in one API process. It requires no pgvector extension or background worker.
 
 ## Try the generated example
 

@@ -58,3 +58,11 @@ Signed uploads and removals require the `guard` returned by the latest review or
 ## Task 001G verification
 
 With the API port free, run `python -m tools.web_check`. This command binds a private loopback socket before sending credentials, tests each real benchmark and releases its own server. Windows verified anonymous denial, login, coverage, two distinct pages, current detail, cursor rejection, CLI parity and logout. `python -m pytest -q` passed 157 tests and 7 subtests. The [synthetic API cases](../tests/application/test_web.py) include independent revocation, foreign scopes, origin checks, limits, expiry and redaction.
+
+## Comparison and saved passages (0011_saved)
+
+Authenticated `POST /api/v1/compare` takes a private corpus, question in `query`, distinct `left` and `right` methods, and an optional `top_k` (1–10, default 8). Methods are `fts`, `bm25`, `tfidf`, `hybrid`, `dense` and `dense_hybrid`. Each window reports status, elapsed milliseconds and ranked document versions. The caller may compare ranks only when both windows are ready. An authorization or version conflict invalidates both. Passage responses identify components checked for this result, never a permanent health guarantee.
+
+With the [saved index preview](architecture/saved-passages.md) enabled, authenticated `GET /api/v1/corpora/{corpus}/saved` returns reviewed state. `POST /api/v1/saved/search` accepts only a private corpus, query and bounded top K. Results include the actual profile, epoch, staleness, coverage and current evidence. A missing or invalid generation rejects search. Partial coverage is explicit.
+
+Use the existing signed workspace endpoint for action `saved`. Include the corpus, operation, reviewed epoch, serial, stamp and target. Creation has a null target. Advance claims at most eight files. Pause invalidates an outstanding worker. Cancel and publish repeat the candidate ID in the confirmation field `confirm`. Rollback repeats the previous ID there. Every request needs a fresh signed nonce and timestamp. The reader API has no mutation endpoint without the companion.
