@@ -5,6 +5,7 @@ import hmac
 import json
 import secrets
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
 import pytest
@@ -22,6 +23,52 @@ from eks.search import InvalidPage, Request, SearchService
 from tools.workbench import Operator, operator_key
 
 pytestmark = pytest.mark.postgres
+
+
+def test_competing_edits_require_one_current_version(desk, auth, tmp_path):
+    lib, a, send, upload = desk
+    upload()
+    entry = lib.files(a.corpus, "", 1, None)["items"][0]
+
+    def replace(raw):
+        # Separate operator instances also have separate replay windows.
+        op = Operator(auth, tmp_path, lambda: None)
+        token = secrets.token_bytes(32)
+        body = json.dumps(
+            dict(
+                action="upload",
+                corpus=str(a.corpus),
+                nonce=str(uuid4()),
+                issued=int(time.time() * 1000),
+                expected=str(entry["version_id"]),
+                name="sample.txt",
+                data=base64.b64encode(raw).decode(),
+            )
+        ).encode()
+        signature = hmac.digest(
+            operator_key(tmp_path), (op.instance + token.hex() + ".").encode() + body, "sha256"
+        )
+        return op.submit(token, signature, body)["status"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(replace, [b"spring", b"summer"])) == ["failed", "saved"]
+    assert lib.files(a.corpus, "", 1, None)["items"][0]["revision"] == 2
+
+
+def test_publication_rejects_replaced_fts_snapshot(desk, monkeypatch):
+    lib, a, send, upload = desk
+    upload()
+    send("publish")
+    switch = BM25Index.switch
+
+    def change(self, *args, **kwargs):
+        assert send("publish")["epoch"] == 2
+        return switch(self, *args, **kwargs)
+
+    monkeypatch.setattr(BM25Index, "switch", change)
+    assert send("publish_bm25")["status"] == "failed"
+    assert lib.describe(a.corpus).bm_epoch == 0
+    assert lib.describe(a.corpus).searchable
 
 
 @pytest.fixture

@@ -103,6 +103,21 @@ class Library:
             raise AccessDenied()
         return a.actor
 
+    def check_version(self, corpus, document, version):
+        actor = self.select(corpus).actor
+        try:
+            with self.auth.authorized(actor, corpus, "read") as db:
+                if not db.scalar(
+                    text("""
+                    SELECT true FROM eks.document_version WHERE tenant_id=:t AND document_id=:d
+                    AND version_id=:v
+                """),
+                    dict(t=actor.tenant_id, d=document, v=version),
+                ):
+                    raise AccessDenied()
+        except SQLAlchemyError:
+            raise AccessDenied() from None
+
     def files(self, corpus: UUID, needle: str, limit: int, cursor: str | None):
         actor = self.private(corpus)
         if not 1 <= limit <= 50 or len(needle) > 160 or "\0" in needle:

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from eks import bm25
+from eks import bm25, evidence
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
 from eks.library import Assignment, Library
@@ -100,6 +100,11 @@ class Inventory(Body):
 
 class Review(Body):
     names: list[str] = Field(min_length=1, max_length=32)
+
+
+class Current(Body):
+    corpus: UUID
+    version: UUID
 
 
 class Query(Body):
@@ -243,6 +248,8 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
         a = lib.select(body.corpus)
         req = Search(body.corpus, body.query, body.top_k, body.language, body.source, body.profile)
         page = SearchService(lib.auth).search(a.actor, req, body.cursor)
+        private = a.kind == "knowledge_base"
+        windows = evidence.snippets(lib.auth, a.actor, req, page.hits) if private else {}
         return {
             "profile": req.profile,
             "hits": [
@@ -252,12 +259,22 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
                     title=h.title,
                     excerpt=h.excerpt,
                     score=h.score,
-                    source_locator=h.source_locator,
+                    source_locator=basename(h.source_locator) if private else h.source_locator,
                 )
+                | windows.get(h.version_id, {})
                 for h in page.hits
             ],
             "cursor": page.cursor,
         }
+
+    def basename(locator):
+        return locator.replace("\\", "/").rsplit("/", 1)[-1] if locator else None
+
+    @routes.post("/documents/{document}/check")
+    def check_version(document: UUID, body: Current):
+        lib = library()
+        lib.check_version(body.corpus, document, body.version)
+        return {"current": True}
 
     @routes.get("/documents/{document}")
     def read(document: UUID, corpus: UUID):
@@ -275,7 +292,9 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
             title=v.title,
             body=v.body,
             language=v.language,
-            source_locator=v.source_locator,
+            source_locator=basename(v.source_locator)
+            if a.kind == "knowledge_base"
+            else v.source_locator,
         )
 
     @routes.get("/documents/{document}/original")
