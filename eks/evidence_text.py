@@ -98,7 +98,7 @@ _TIME = re.compile(
 
 
 def words(value):
-    for token in _WORD.findall(unicodedata.normalize("NFC", value).casefold()):
+    for token in _WORD.findall(unicodedata.normalize("NFKC", value).casefold()):
         if "\u3040" <= token[0] <= "\u9fff":
             yield token
         elif token != "much" and list(terms(token)):
@@ -246,3 +246,111 @@ def relevant(question, candidates, *, dense=False):
         ):
             return [candidates[i][0] for i, _, _ in entries]
     return []
+
+
+# Only compare forms. Original evidence never passes through normalization.
+_MEASURE = re.compile(
+    r"\b(?:depth|length|width|height|weight|weighs?|mass|speed|pressure|capacity|distance|"
+    r"temperature|duration|cost|price|fare|discount|percentage|voltage|frequency|humidity)\b"
+    r"|深度|深さ|长度|長さ|宽度|高さ|重量|重さ|质量|質量|速度|温度|距离|距離|容量|价格|費用|费用|有效期|有効期間|幅|压力|圧力|单价|単価",
+    re.I,
+)
+_DANGLING = re.compile(
+    r"\b(?:only|if|when|unless|except|until|before|after|provided|requires?|per|not|without|from|between|to|subject to)"
+    r"$|(?:仅限|必须|如果|除非|只在|不|場合のみ|ならば|ただし|までの|から|以外|を除く場合|[-+:,，~〜])$",
+    re.I,
+)
+_OBSOLETE = re.compile(
+    r"\b(?:expired|obsolete|superseded|previously|formerly|no longer|was .{0,60}until)\b|已过期|已失效|过期|失効|期限切れ|廃止",
+    re.I,
+)
+_PROPERTY = re.compile(
+    r"\b(?:access|permit|entry|admission|warranty|service life|validity|open)\b|通行|許可|许可|期限|寿命|保証|保修",
+    re.I,
+)
+_NUMBER = re.compile(r"[+\-−]?\d+(?:[.,:/-]\d+)*")
+_NEG = re.compile(r"\b(?:not|no|cannot|never|forbidden|deny|denied)\b|禁止|不|ない|ません", re.I)
+_CONDITION = re.compile(
+    r"\b(?:if|only|when|unless|except|until|before|after|during|requires?)\b|仅|除非|如果|場合|のみ",
+    re.I,
+)
+
+
+def _shape(line):
+    """Preserve unit case, range signs, date order, polarity and condition text."""
+    clean = unicodedata.normalize("NFKC", line).strip(" .。!?！？")
+    condition = _CONDITION.search(clean)
+    numbers = tuple(_NUMBER.finditer(clean))
+    tail = clean[numbers[-1].end() :].strip() if numbers else ""
+    return (
+        tuple(m.group() for m in numbers),
+        tail,
+        bool(_NEG.search(clean)),
+        clean[condition.start() :] if condition else "",
+        clean,
+    )
+
+
+def review(question, selected):
+    """Return a scoped reason or None. No lookups outside the selected evidence."""
+    phrases = requested_groups(question)
+    by_doc = {}
+    facts = {}
+    for part in selected:
+        if by_doc.setdefault(part.document, part.version) != part.version:
+            return "version_changed"
+        for _, line in spans(part):
+            shape = _shape(line)
+            numbers, tail, _, _, clean = shape
+            for n, phrase in enumerate(phrases):
+                # Subject and property must occur together in the same clause.
+                tokens = list(words(clean))
+                if not all(
+                    any(w == t or "\u3040" <= w[0] <= "\u9fff" and w in t for t in tokens)
+                    for w in phrase
+                ):
+                    continue
+                attr = bool(
+                    _ATTRIBUTE.search(question)
+                    or _MEASURE.search(question)
+                    or _PROPERTY.search(question)
+                )
+                if len(phrases) > 1 and not any(
+                    bound(phrase, list(words(c))) for c in _CLAUSES.split(clean)
+                ):
+                    continue
+                if attr and len(phrases) == 1:
+                    if any(
+                        "\u3040" <= w[0] <= "\u9fff"
+                        and len(w) >= 3
+                        and not any(t.startswith(w) for t in tokens)
+                        for w in phrase
+                    ):
+                        return "ambiguous"
+                    if (
+                        len(phrase) > 1
+                        and _ATTRIBUTE.fullmatch(phrase[-1])
+                        and not bound(phrase, tokens)
+                    ):
+                        return "ambiguous"
+                if (
+                    _DANGLING.search(clean)
+                    or _OBSOLETE.search(clean)
+                    and not _OBSOLETE.search(question)
+                ):
+                    return "qualifier"
+                if (
+                    numbers
+                    and _MEASURE.search(clean)
+                    and tail in ("", "です", "だ")
+                    and not re.search(r"[$€¥£]\s*\d|[%°]|时速|時速", clean)
+                ):
+                    return "qualifier"
+                if attr or numbers or _NEG.search(clean) or _CONDITION.search(clean):
+                    if facts.setdefault(n, shape) != shape:
+                        return "conflict"
+    if re.search(
+        r"^(?:it|its|this|that|they|their)\b|^(?:它|这个|その|それ)", question.strip(), re.I
+    ):
+        return "ambiguous"
+    return None

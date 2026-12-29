@@ -16,6 +16,7 @@ from eks.evidence_text import (
     missing_attribute_term,
     relevant,
     requested_groups,
+    review,
     spans,
     supports,
 )
@@ -209,7 +210,7 @@ def checked_claims(value, selected, question=None, *, dense=False):
         return []
     if question is None:
         return [claim for claim, _, _ in checked]
-    return relevant(question, checked, dense=dense)
+    return [] if review(question, selected) else relevant(question, checked, dense=dense)
 
 
 def extract(question, selected):
@@ -226,7 +227,7 @@ def extract(question, selected):
                 answer=sentence, source=key, quote=sentence, start=start, end=start + len(sentence)
             )
             candidates.append((claim, part, sentence))
-    return relevant(question, candidates)
+    return [] if review(question, selected) else relevant(question, candidates)
 
 
 @dataclass(frozen=True, repr=False)
@@ -389,6 +390,8 @@ class GroundedSearch:
             result["reason"] = None
         elif result["reason"] == "incomplete" and missing_attribute_term(question, evidence):
             result["reason"] = "attribute_term_missing"
+        elif evidence and mode != "search":
+            result["reason"] = review(question, evidence) or result["reason"]
         check()
         source.verify(start, evidence)
         verify_session()

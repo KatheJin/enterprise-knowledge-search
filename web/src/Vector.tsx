@@ -27,7 +27,7 @@ type Result = {
   claims: Claim[]
   passages: number
   status: "search" | "insufficient" | "answered" | "extracted"
-  reason?: "clipped" | "incomplete" | "no_evidence" | "attribute_term_missing"
+  reason?: "clipped" | "incomplete" | "no_evidence" | "attribute_term_missing" | "ambiguous" | "qualifier" | "conflict" | "version_changed"
 }
 type Capability = { semantic: boolean; generate: boolean; saved?: boolean }
 type Action = "vector/search" | "extract" | "ask" | "saved/search"
@@ -320,6 +320,10 @@ export function PassageSearch({ corpus, token, expire }: Props) {
           {result.status === "insufficient" && (
             <p className="coverage">
               Not enough supporting evidence. {result.reason==="clipped"?"A complete condition or sentence could not be verified.":
+              result.reason==="conflict"?"Selected statements disagree. Compare their dates and conditions.":
+              result.reason==="ambiguous"?"Specify the exact subject and property.":
+              result.reason==="qualifier"?"Check the unit, condition or period of validity.":
+              result.reason==="version_changed"?"Version changed. Refresh before trying again.":
               result.reason==="attribute_term_missing"?"A requested attribute term was missing from the selected passages.":
               result.reason==="incomplete"?"The proposed evidence did not establish all requested details.":"Try a more specific question."}
               {" "}Review the visible passages below or narrow the question.
