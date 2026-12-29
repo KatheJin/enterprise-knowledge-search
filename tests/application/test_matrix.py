@@ -153,3 +153,56 @@ def test_cross_scope_cache_and_mid_batch_revocation():
     with pytest.raises(Changed):
         search()
     assert engine.cached is None and provider.calls["embedding"] == 10
+
+
+def test_transport_timeout_closes_and_never_counts_as_refusal(monkeypatch):
+    from eks.passages import ModelTimeout
+
+    closed = []
+
+    class Delayed:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            raise TimeoutError
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(local_models.http.client, "HTTPConnection", Delayed)
+    with pytest.raises(ModelTimeout):
+        local_models.local_call("/api/tags", None, monotonic() + 5)
+    assert closed == [True]
+
+    class Slow(Fixture):
+        def generate(self, *args):
+            raise ModelTimeout
+
+    result = measure("tfidf", "generate", Slow())
+    assert result["status"] == "INCOMPLETE" and result["total"]["timeout"] == 1
+    assert result["total"]["correct"] == 0
+
+
+def test_explanation_and_identity_signals_are_request_local():
+    src = matrix.Orchard()
+    src.docs = [Document(uuid4(), uuid4(), "sample", "The pump weighs 8 kg.")]
+    provider = Fixture()
+    engine = GroundedSearch(provider)
+
+    def run(question, mode, profile):
+        return engine.run(
+            src,
+            PassageQuery(corpus=src.scope[2], query=question, profile=profile),
+            mode=mode,
+            verify_session=lambda: None,
+        )
+
+    result = run("What color is the pump?", "extract", matrix.SPARSE)
+    assert result["status"] == "insufficient" and result["reason"] == "attribute_term_missing"
+    assert not result["checked_embedding"] and not result["checked_generator"]
+    assert not provider.calls
+    result = run("pump", "ask", DENSE)
+    assert result["checked_embedding"] and result["checked_generator"]
+    result = run("missing", "ask", matrix.SPARSE)
+    assert not result["checked_embedding"] and not result["checked_generator"]

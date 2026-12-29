@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from eks import bm25
 from eks.authorization import AccessDenied
-from eks.evidence_text import relevant, spans, supports
+from eks.evidence_text import missing_attribute_term, relevant, spans, supports
 from eks.local_models import local_headroom
 from eks.passages import (
     DENSE,
@@ -281,6 +281,8 @@ class GroundedSearch:
         check()
         lexical = source.lexical(question) if body.hybrid else None
         result = dict(
+            checked_embedding=False,
+            checked_generator=False,
             reason=None if mode == "search" else "no_evidence",
             profile=body.profile,
             hybrid=body.hybrid,
@@ -378,12 +380,16 @@ class GroundedSearch:
                 result["status"] = "answered"
         if result["claims"]:
             result["reason"] = None
+        elif result["reason"] == "incomplete" and missing_attribute_term(question, evidence):
+            result["reason"] = "attribute_term_missing"
         check()
         source.verify(start, evidence)
         verify_session()
         if monotonic() > deadline:
             raise LimitReached()
         self.cached = Cached(key, projection)
+        result["checked_embedding"] = dense
+        result["checked_generator"] = bool(evidence and generate)
         result["hits"] = [p.public(s) for p, s in ranked]
         return result
 

@@ -17,7 +17,7 @@ const reasons:Record<string,string> = {
   model_disabled:"Model not configured.", model_capability:"Required model capability missing.",
   model_missing:"Model not installed.",model_offline:"Model service unavailable or timed out.",
   model_memory:"Insufficient memory.",busy:"Vector service busy.",limit:"Processing limit reached.",
-  timeout:"Request timed out."
+  model_timeout:"Model response timed out.", timeout:"Request timed out."
 }
 const id = (h:Item) => h.document_id + "/" + h.version_id
 
@@ -70,6 +70,18 @@ export function Compare({ corpus,token,expire }:{corpus:Corpus;token:string;expi
         const result=await request<Pair>("compare",token,{corpus:corpus.id,query:query.trim(),left:choice[0],right:choice[1],top_k:8},undefined,attempt.signal,245000)
         if(result.windows.length!==2 || result.windows.some((w,i)=>w.method!==choice[i]) ||
           result.comparable!==result.windows.every(w=>w.status==="ready"))throw new Failure(409)
+        const versions=new Map<string,string>()
+        for(const w of result.windows){
+          if(w.hits.length>8 || w.status!=="ready" && w.hits.length)throw new Failure(409)
+          const documents=new Set<string>()
+          for(const [index,h] of w.hits.entries()){
+            if(h.rank!==index+1 || documents.has(h.document_id) ||
+              versions.has(h.document_id) && versions.get(h.document_id)!==h.version_id)
+              throw new Failure(409)
+            documents.add(h.document_id)
+            versions.set(h.document_id,h.version_id)
+          }
+        }
         if(!attempt.signal.aborted){setPair(result);select(0)}
       }
     }catch(e){if(!attempt.signal.aborted)failed(e)}

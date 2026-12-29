@@ -180,13 +180,15 @@ async function simulate(route, url) {
     literal: { page: 2, start: at, end: at + 10, offset: at },
   }
   if(path.endsWith("/compare")){
+    control.compareCount=(control.compareCount??0)+1
     if(control.deny)return error(403)
     if(control.deferCompare)await new Promise(resolve=>setTimeout(resolve,550))
     const row={...hit,name:names[0],rank:1}
     const sameName={...row,document_id:randomUUID(),version_id:randomUUID(),rank:2}
     return send({comparable:!control.staleIndex,windows:[data.left,data.right].map((method,i)=>({
       method,elapsed_ms:1,status:i&&control.staleIndex?"stale":"ready",
-      hits:data.query==="empty"||i&&control.staleIndex?[]:i?[row]:[row,sameName],
+      hits:data.query==="empty"||i&&control.staleIndex?[]:i?
+        [control.mixedVersions?{...row,version_id:randomUUID()}:row]:[row,sameName],
     }))})
   }
   if (["/api/v1/vector/search", "/api/v1/extract", "/api/v1/ask"].includes(path)) {
@@ -220,6 +222,8 @@ async function simulate(route, url) {
     const second = { source:2, quote:other.quote, answer:other.quote, start:2, end:17 }
     return send({
       status,
+      checked_embedding:data.profile==="local-dense-v1",
+      checked_generator:status==="answered",
       profile: data.profile,
       hybrid: data.hybrid,
       passages: 2,
@@ -243,6 +247,7 @@ async function simulate(route, url) {
     })
   return send({
     ...hit,
+    version_id:control.superseded?randomUUID():hit.version_id,
     body,
     file: {
       format: "pdf",
@@ -282,7 +287,8 @@ try {
     assert.equal(outbound.length,0)
     await replay.close()
   }
-  const page = await browser.newPage({ viewport: { width: 1360, height: 920 } })
+  const context = await browser.newContext({ viewport: { width: 1360, height: 920 } })
+  const page = await context.newPage()
   page.setDefaultTimeout(10000)
   const problems = []
   page.on("pageerror", () => problems.push("script"))
@@ -383,7 +389,8 @@ try {
   await shot("indexes")
   if (live) {
     stage = "two operators review same saved slot"
-    const other=await page.context().newPage()
+    const other=await context.newPage()
+    other.on("pageerror",()=>problems.push("script"))
     other.setDefaultTimeout(10000)
     await other.route("**/*", route=>{
       const req=route.request()
@@ -397,12 +404,15 @@ try {
     await otherClick("Manage files")
     await other.getByLabel("Operator key").fill(input.operator)
     await otherClick("Unlock tools")
+    stage = "saved index first creation"
     await see(other.getByRole("button",{name:"Create saved index"}))
     await click("Create saved index")
     await see(button("Pause build"))
+    stage = "reject stale second operator"
     await otherClick("Create saved index")
     await see(other.getByText(/Request rejected/))
     await otherClick("Refresh index")
+    stage = "pause second operator"
     await otherClick("Pause build")
     await see(other.getByText(/Paused by operator/))
     await other.close()
@@ -410,6 +420,7 @@ try {
     await click("Refresh index")
     await see(page.getByText(/Paused by operator/))
     await click("Resume build")
+    stage = "confirm saved publication"
     await click("Publish saved index")
     await click("Keep current state")
     await click("Publish saved index")
@@ -493,16 +504,27 @@ try {
     await click("Compare results")
     await shown("Shared · 0")
     await comparison.fill("sample")
+    control.mixedVersions=true
+    await click("Compare results")
+    await see(page.getByText(/Run a fresh comparison/))
+    assert.equal(await page.locator(".rank-item").count(),0)
+    control.mixedVersions=false
     control.staleIndex=true
     await click("Compare results")
     await see(page.getByText(/metrics are hidden/))
     assert.equal(await page.locator(".rank-filters").count(),0)
     control.staleIndex=false
     control.deferCompare=true
+    const before=control.compareCount
+    const sent=page.waitForRequest(r=>r.url().endsWith("/compare"))
     await click("Compare results")
+    await sent
+    assert.ok(await button("Compare results").isDisabled())
+    await page.locator(".comparison form").evaluate(form=>form.requestSubmit())
     await click("Cancel comparison")
     control.deferCompare=false
     await page.waitForTimeout(620)
+    assert.equal(control.compareCount,before+1)
     assert.equal(await page.locator(".rank-item").count(),0)
     control.deny=true
     await click("Compare results")
@@ -573,11 +595,18 @@ try {
     stage = "render simulated answer and citation"
     await see(page.getByRole("heading", { name: "Generated answer", exact: true }))
     await shown("Refer to the guide.")
+    await shown("Generator · checked for this result")
     await shot("answer")
     stage = "open simulated citation"
     await click("Open citation 1")
     await see(page.locator("article mark"))
     await click("Back to results")
+    stage="version changed before opening simulated citation"
+    control.superseded=true
+    await click("Open citation 1")
+    await see(page.getByRole("alert").filter({hasText:/changed/}))
+    assert.equal(await page.locator(".claim,.passage-results .hit").count(),0)
+    control.superseded=false
     stage = "cancel and discard delayed generation"
     control.slowAnswer = true
     await click("Ask AI")
@@ -588,6 +617,8 @@ try {
     for (const [reason, text] of [
       ["model_missing", /model is missing/],
       ["model_offline", /service offline/],
+      ["model_timeout", /timed out/],
+      ["model_capability", /capability mismatch/],
       ["model_memory", /Not enough memory/],
       ["citation_invalid", /citation could not/],
     ]) {
@@ -633,6 +664,7 @@ try {
     await click("Confirm cancel")
     await click("Create saved index")
     await click("Build one batch")
+    stage="incremental saved batch"
     await see(page.getByText(/7 of 7 complete/))
     await click("Publish saved index")
     await click("Confirm publish")
@@ -750,6 +782,17 @@ try {
     await see(page.getByLabel("Local access key"))
     control.expire = false
     await login()
+    stage="expired session cannot revive comparison"
+    await click("Compare")
+    await page.getByLabel("Comparison question").fill("sample")
+    await click("Compare results")
+    await shown("Shared · 1")
+    control.expire=true
+    await click("Compare results")
+    await see(page.getByLabel("Local access key"))
+    control.expire=false
+    await login()
+    assert.equal(await page.locator(".rank-item").count(),0)
   } else {
     stage = "revoke after extraction before opening a citation"
     await click("Close tools")

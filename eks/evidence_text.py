@@ -143,6 +143,16 @@ def requested_groups(question):
     return [set(p) for p in pieces]
 
 
+def missing_attribute_term(question, parts):
+    """Explain a missing literal cue only in the selected evidence."""
+    visible = {word for part in parts for word in words(part.text)}
+    return any(
+        not any(name in word for word in visible)
+        for match in _ATTRIBUTE.finditer(question)
+        for name in words(match.group())
+    )
+
+
 def relevant(question, candidates, *, dense=False):
     """Require coverage of each requested group by evidence in the proposed response."""
     groups = requested_groups(question)

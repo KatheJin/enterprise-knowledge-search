@@ -44,6 +44,10 @@ class Offline(ModelUnavailable):
     code = "model_offline"
 
 
+class ModelTimeout(ModelUnavailable):
+    code = "model_timeout"
+
+
 class InvalidCitation(ModelUnavailable):
     code = "citation_invalid"
 

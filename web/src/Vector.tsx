@@ -16,6 +16,8 @@ type Source = {
 }
 type Claim = { answer: string; source: number; quote: string; start: number; end: number }
 type Result = {
+  checked_embedding?: boolean
+  checked_generator?: boolean
   epoch?: number
   stale?: boolean
   coverage?: number
@@ -25,7 +27,7 @@ type Result = {
   claims: Claim[]
   passages: number
   status: "search" | "insufficient" | "answered" | "extracted"
-  reason?: "clipped" | "incomplete" | "no_evidence"
+  reason?: "clipped" | "incomplete" | "no_evidence" | "attribute_term_missing"
 }
 type Capability = { semantic: boolean; generate: boolean; saved?: boolean }
 type Action = "vector/search" | "extract" | "ask" | "saved/search"
@@ -37,7 +39,8 @@ function explain(e: unknown) {
   if (e instanceof Failure) {
     if (e.reason === "model_capability") return "Model capability mismatch. Ask your operator to check the configured model."
     if (e.reason === "model_disabled") return "Model access is off. Use TF-IDF and Extract quotes or configure a trusted offline model."
-    if (e.reason === "model_offline") return "Local model service offline or timed out. Check the offline service and try again."
+    if (e.reason === "model_offline") return "Local model service offline. Check the offline service and try again."
+    if (e.reason === "model_timeout") return "Local model timed out. No automatic retry."
     if (e.reason === "model_missing") return "The selected model is missing. Check the installed tag with your operator."
     if (e.reason === "model_memory") return "Not enough memory for the model. Free memory or choose TF-IDF with Extract quotes."
     if (e.reason === "citation_invalid") return "The citation could not be verified. Use Extract quotes to inspect the source."
@@ -204,8 +207,8 @@ export function PassageSearch({ corpus, token, expire }: Props) {
       <div className="capabilities" aria-label="Availability">
         <span>FTS · {corpus.state==="ready"&&!corpus.fresh?"stale":corpus.state}</span>
         <span>BM25 · {corpus.bm_state}</span><span>TF-IDF · available</span>
-        {cap && <><span>Embedding · {cap.semantic?"configured, unverified":"off"}</span>
-        <span>Generator · {cap.generate?"configured, unverified":"off"}</span></>}
+        {cap && <><span>Embedding · {result?.checked_embedding?"checked for this result":cap.semantic?"configured, unverified":"off"}</span>
+        <span>Generator · {result?.checked_generator?"checked for this result":cap.generate?"configured, unverified":"off"}</span></>}
       </div>
       <form
         className="question-card"
@@ -300,6 +303,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
           {profile === SPARSE
             ? "TF-IDF matches shared terms without a model."
             : "Semantic search sends the query and current passages to your configured local model."}{" "}
+          {cap?.saved && "Search saved index uses only stored term counts, independently of these settings. "}
           {cap?.generate
             ? "Ask AI sends your question and up to four passages to the local generator."
             : "Ask AI requires a configured local generator."}
@@ -316,6 +320,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
           {result.status === "insufficient" && (
             <p className="coverage">
               Not enough supporting evidence. {result.reason==="clipped"?"A complete condition or sentence could not be verified.":
+              result.reason==="attribute_term_missing"?"A requested attribute term was missing from the selected passages.":
               result.reason==="incomplete"?"The proposed evidence did not establish all requested details.":"Try a more specific question."}
               {" "}Review the visible passages below or narrow the question.
             </p>

@@ -7,7 +7,14 @@ import re
 from dataclasses import dataclass
 from time import monotonic
 
-from eks.passages import CapabilityMismatch, LowMemory, MissingModel, ModelUnavailable, Offline
+from eks.passages import (
+    CapabilityMismatch,
+    LowMemory,
+    MissingModel,
+    ModelTimeout,
+    ModelUnavailable,
+    Offline,
+)
 
 EMBEDDERS = ("embeddinggemma:latest", "bge-m3:latest", "all-minilm:latest")
 GENERATORS = ("qwen2.5:0.5b", "qwen2.5:1.5b", "qwen2.5:3b", "llama3.2:1b", "llama3.2:3b")
@@ -24,7 +31,7 @@ def unique(items):
 def local_call(path, payload, deadline):
     remaining = deadline - monotonic()
     if remaining <= 0:
-        raise ModelUnavailable()
+        raise ModelTimeout()
     connection = http.client.HTTPConnection("127.0.0.1", 11434, timeout=min(60, remaining))
     try:
         body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode()
@@ -38,12 +45,16 @@ def local_call(path, payload, deadline):
         if response.status != 200:
             raise ModelUnavailable()
         raw = response.read(MAX_REPLY + 1)
-        if len(raw) > MAX_REPLY or monotonic() > deadline:
+        if monotonic() > deadline:
+            raise ModelTimeout()
+        if len(raw) > MAX_REPLY:
             raise ModelUnavailable()
         data = json.loads(raw, object_pairs_hook=unique)
         if not isinstance(data, dict) or "error" in data:
             raise ModelUnavailable()
         return data
+    except TimeoutError:
+        raise ModelTimeout() from None
     except (OSError, http.client.HTTPException):
         raise Offline() from None
     except (ValueError, RecursionError, OverflowError):

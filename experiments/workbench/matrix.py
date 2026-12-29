@@ -13,7 +13,7 @@ from shutil import disk_usage
 
 from eks.grounded import GroundedSearch
 from eks.local_models import Models, local_headroom
-from eks.passages import DENSE, SPARSE, terms
+from eks.passages import DENSE, SPARSE, ModelTimeout, terms
 from eks.web import PassageQuery
 from experiments.workbench.intent_cases import INTENTS
 from experiments.workbench.intent_source import IntentSource
@@ -238,7 +238,7 @@ def measure(method, mode, models, *, extra=False, verify=lambda: None):
         return result(True)
     except (CancelledError, KeyboardInterrupt):
         totals["cancel"] += 1
-    except TimeoutError:
+    except (ModelTimeout, TimeoutError):
         totals["timeout"] += 1
     except Exception:
         totals["invalid"] += 1
