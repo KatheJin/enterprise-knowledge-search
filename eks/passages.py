@@ -116,10 +116,6 @@ def regions(doc):
 _ABBREVIATION = re.compile(
     r"(?:\b(?:[a-z]\.)+[a-z]|\b(?:mr|mrs|dr|prof|no|approx|vs|etc))\.$", re.I
 )
-_CONTINUATION = re.compile(
-    r"\s*(?:[%％‰℃°]|(?:only|unless|except|if|provided|with|per|percent|kg|km|ml)\b|公斤|摄氏|のみ|場合|キロ)",
-    re.I,
-)
 
 
 def sentence_break(text, at):
@@ -136,6 +132,36 @@ def sentence_break(text, at):
     return not _ABBREVIATION.search(text[max(0, at - 16) : at + 1])
 
 
+def _page_cuts(doc):
+    """Check adjacent nonblank pages once, independently of chunk overlap."""
+    pages = list(regions(doc))
+    cuts = set()
+    previous = None
+    for left, right, page in pages:
+        value = doc.body[left:right].strip()
+        if not value:
+            continue
+        if previous:
+            last, tail = previous
+            # A short, marked heading and a new capitalized sentence are
+            # independent. Otherwise require explicit sentence termination.
+            heading = (
+                unicodedata.category(tail[0]) == "So"
+                and re.fullmatch(r"\s*[A-Z][a-zA-Z]* [a-zA-Z]+", tail[1:])
+                and not re.search(r"\b(?:may|can|is|are|must|not|only)\b", tail, re.I)
+                and re.match(r"[A-Z][a-z]+ [a-z]+s\b", value)
+            )
+            if not heading and (
+                not sentence_break(tail, len(tail) - 1)
+                or (re.search(r"\d\.$", tail) and value[0].isdecimal())
+            ):
+                cuts.add((last, "end"))
+                cuts.add((page, "start"))
+        previous = page, value
+    for start, stop, page in pages:
+        yield start, stop, page, (page, "start") in cuts, (page, "end") in cuts
+
+
 def passages(docs):
     result = []
     count = 0
@@ -143,8 +169,10 @@ def passages(docs):
         count += len(doc.body)
         if n > MAX_DOCS or count > MAX_CHARS:
             raise LimitReached()
-        for start, stop, number in regions(doc):
+        for start, stop, number, left_cut, right_cut in _page_cuts(doc):
             first = start
+            content_start = first + len(doc.body[first:stop]) - len(doc.body[first:stop].lstrip())
+            content_stop = first + len(doc.body[first:stop].rstrip())
             while start < stop:
                 end = min(stop, start + WIDTH)
                 if end < stop:
@@ -181,19 +209,13 @@ def passages(docs):
                             number,
                             value,
                             (before >= first and not sentence_break(doc.body, before))
-                            or (first > 0 and before < first and bool(_CONTINUATION.match(value))),
-                            not sentence_break(doc.body, last - 1)
+                            or (begin == content_start and left_cut),
+                            (last == content_stop and right_cut)
+                            or not sentence_break(doc.body, last - 1)
                             and (
-                                (
-                                    after < stop
-                                    and not (
-                                        doc.body[after] in "\r\n"
-                                        and sentence_break(doc.body, after)
-                                    )
-                                )
-                                or (
-                                    after >= stop
-                                    and bool(_CONTINUATION.match(doc.body[stop : stop + 480]))
+                                after < stop
+                                and not (
+                                    doc.body[after] in "\r\n" and sentence_break(doc.body, after)
                                 )
                             ),
                         )
