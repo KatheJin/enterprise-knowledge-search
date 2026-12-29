@@ -84,6 +84,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
   const [hybrid, setHybrid] = useState(false)
   const [cap, setCap] = useState<Capability>()
   const [error, setError] = useState("")
+  const [offerLocal, setOfferLocal] = useState(false)
   const [result, setResult] = useState<Result>()
   const [detail, setDetail] = useState<Detail>()
   const [citation, setCitation] = useState(-1)
@@ -97,6 +98,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
     setError(tr("Stopped waiting. A local model call already in progress may still finish."))
   }
   function reset() {
+    setOfferLocal(false)
     setResult(undefined)
     setError("")
     setDetail(undefined)
@@ -109,6 +111,11 @@ export function PassageSearch({ corpus, token, expire }: Props) {
       return
     }
     setError(explain(e))
+    setOfferLocal(
+      (e instanceof Failure &&
+        (!!e.reason?.startsWith("model_") || e.reason === "citation_invalid" || e.status === 503)) ||
+        (e instanceof Error && e.name === "TimeoutError"),
+    )
   }
   useEffect(() => {
     const controller = new AbortController()
@@ -240,7 +247,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         </div>
       </div>
       <div className="capabilities" aria-label={tr("Availability")}>
-        <span>FTS · {corpus.state === "ready" && !corpus.fresh ? "stale" : corpus.state}</span>
+        <span>FTS · {statusText(corpus.state === "ready" && !corpus.fresh ? "stale" : corpus.state)}</span>
         <span>
           {tr("BM25 ·")} {statusText(corpus.bm_state)}
         </span>
@@ -382,6 +389,18 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         </div>
       )}
       {error && <p role="alert">{statusText(error)}</p>}
+      {offerLocal && cap && !busy && (
+        <button
+          type="button"
+          onClick={() => {
+            reset()
+            setProfile(SPARSE)
+            setHybrid(false)
+          }}
+        >
+          {tr("Select local TF-IDF without sending another request")}
+        </button>
+      )}
       {result && (
         <div aria-live="polite" className="passage-results">
           {result.profile === "saved-tf-v1" && (

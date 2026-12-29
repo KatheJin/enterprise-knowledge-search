@@ -699,6 +699,15 @@ try {
       await see(page.getByRole("alert").filter({hasText:text}))
     }
     control.reason = ""
+    stage = "recover only on explicit selection"
+    assert.equal(await vectors.inputValue(), "local-dense-v1")
+    await click("Select local TF-IDF without sending another request")
+    assert.equal(await vectors.inputValue(), "tfidf-passages-v1")
+    assert.equal(await page.getByLabel("Include BM25").isChecked(), false)
+    assert.equal(await question.inputValue(), "irrigation")
+    assert.equal(await page.locator(".claim,.passage-results .hit").count(),0)
+    await click("Extract quotes")
+    await shown("Quotes from your files")
     stage = "remove simulated revoked answers"
     control.deny = true
     await click("Ask AI")

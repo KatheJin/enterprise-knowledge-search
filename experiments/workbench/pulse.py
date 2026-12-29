@@ -98,6 +98,17 @@ def workload(channel, ending, case, prewarm=False):
             send("sampler_gap")
             return
         send("work")
+        if case.startswith("service_"):
+            from experiments.workbench.service_faults import exercise
+
+            reason = exercise(case, ending, lambda: send("work"))
+            if reason:
+                send(reason)
+            elif worker.is_alive() and not ending.is_set():
+                send("verified")
+            else:
+                send("monitor_exit")
+            return
         while time.monotonic() - start < FRESH + 0.4 and not ending.wait(TICK):
             if not worker.is_alive():
                 send("monitor_exit")
@@ -114,7 +125,9 @@ def workload(channel, ending, case, prewarm=False):
 
 
 def compare(case="normal", *, prewarm=False):
-    if case not in ("normal", "paused", "slow", "lost", "cancel"):
+    from experiments.workbench.service_faults import FAULTS
+
+    if case not in ("normal", "paused", "slow", "lost", "cancel") and case not in FAULTS:
         raise ValueError
     initial = available()
     if initial < FLOOR + 256 or os.name == "nt" and disk_usage(".").free < 31 * 2**30:
@@ -131,7 +144,7 @@ def compare(case="normal", *, prewarm=False):
     first_sample = None
     peak = [0.0, 0.0, 0.0]
     minimum = initial
-    ready = done = False
+    ready = done = verified = False
     try:
         while not done and not state.failure:
             if rx.poll(TICK):
@@ -156,6 +169,8 @@ def compare(case="normal", *, prewarm=False):
                     if at - state.progress > FRESH:
                         state.stop("no_progress")
                     state.progress = at
+                elif kind == "verified":
+                    verified = True
                 elif kind == "done":
                     done = True
                 else:
@@ -169,6 +184,8 @@ def compare(case="normal", *, prewarm=False):
             state.observe(now, memory)
             if case == "cancel" and ready:
                 state.stop("cancelled")
+            if case == "service_cancel" and work >= 2:
+                state.stop("cancelled")
     except Exception:
         state.stop("observer_error")
     finally:
@@ -180,6 +197,8 @@ def compare(case="normal", *, prewarm=False):
             child.join(timeout=2)
         rx.close()
     clean = not child.is_alive() and child.exitcode == 0
+    if case in FAULTS and not verified:
+        state.stop("unverified")
     if not clean or not (done and ready and inner and work):
         state.stop("incomplete")
     return dict(
@@ -187,6 +206,7 @@ def compare(case="normal", *, prewarm=False):
         accepted=not state.failure,
         reason=state.failure,
         clean=clean,
+        delivered=verified and clean and not state.failure,
         external=outer,
         internal=inner,
         progress=work,

@@ -2,6 +2,10 @@ import { useSyncExternalStore } from "react"
 
 // English copy is the typed message key. Never pass a document, query or answer here.
 export const messages = {
+  "Select local TF-IDF without sending another request": [
+    "切换到本地 TF-IDF，暂不发送请求",
+    "再送せずローカル TF-IDF に切り替える",
+  ],
   "indexed · epoch": ["已建索引 · 代次", "索引済み · 世代"],
   "Sign in again with your local access key.": [
     "请重新输入本地访问密钥登录。",

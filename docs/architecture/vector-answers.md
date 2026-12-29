@@ -89,3 +89,19 @@ node --check web/workbench-check.mjs
 ```
 
 With a prepared disposable `eks_test` cluster, run `python -B -m pytest -q tests/application/test_grounded_postgres.py`. The [browser test](../../web/workbench-check.mjs) includes synthetic model responses in simulated mode and checks the default model-free path in the disposable CI fixture. Keep genuine model qualification, offline assurance, database acceptance, performance and real retrieval quality separate from substitute tests. This preview does not run the frozen SciFact or pgvector workloads.
+
+## Fault recovery with a generated transport
+
+`python -m experiments.workbench.service_faults` uses a spawned worker and a
+separate observer. It replaces local transport in the child before exercising
+the configured capability and identity parser. The generated service has
+an instance counter to distinguish restart from digest drift. There is no
+equivalent guarantee about same-digest restarts in a live service. The
+two-second sample and progress limits still apply independently of request
+deadlines. The first fault remains latched through cleanup. Accepted control
+work and verified service delivery are separate fields.
+
+The browser discards late responses, clears prior claims, and offers a manual
+switch to local TF-IDF without submitting the question again. Cancelling the
+wait cannot guarantee interruption inside a separate model runtime. No model,
+network isolation, hardware or unattended production supervisor was qualified.
