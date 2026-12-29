@@ -48,9 +48,10 @@ class Watch:
         self.external = now
 
 
-def workload(channel, ending, case):
+def workload(channel, ending, case, prewarm=False):
     lock = threading.Lock()
     done = threading.Event()
+    sampled = threading.Event()
 
     def send(kind):
         with lock:
@@ -63,22 +64,39 @@ def workload(channel, ending, case):
                     send("memory")
                     return
                 send("sample")
+                sampled.set()
                 if case == "lost":
                     send("monitor_exit")
                     return
                 if case == "slow":
-                    done.wait(FRESH + 0.3)
+                    # Stay stalled until the observer responds or the bounded work ends.
+                    done.wait()
+                    return
                 done.wait(TICK)
         except Exception:
             send("sample_error")
 
-    worker = threading.Thread(target=sample)
+    if prewarm and available() < FLOOR:
+        send("memory")
+        channel.close()
+        return
+    worker = threading.Thread(target=sample, daemon=True)
     send("ready")
     worker.start()
     try:
+        startup = time.monotonic()
+        while not sampled.wait(TICK):
+            if ending.is_set() or not worker.is_alive():
+                return
+            if time.monotonic() - startup > FRESH:
+                send("sampler_gap")
+                return
         start = time.monotonic()
         send("work")
         while time.monotonic() - start < FRESH + 0.4 and not ending.wait(TICK):
+            if not worker.is_alive():
+                send("monitor_exit")
+                return
             if case == "paused":
                 continue
             sum(i * i for i in range(500))
@@ -90,7 +108,7 @@ def workload(channel, ending, case):
         channel.close()
 
 
-def compare(case="normal"):
+def compare(case="normal", *, prewarm=False):
     if case not in ("normal", "paused", "slow", "lost", "cancel"):
         raise ValueError
     initial = available()
@@ -99,12 +117,13 @@ def compare(case="normal"):
     ctx = multiprocessing.get_context("spawn")
     ending = ctx.Event()
     rx, tx = ctx.Pipe(duplex=False)
-    child = ctx.Process(target=workload, args=(tx, ending, case))
+    child = ctx.Process(target=workload, args=(tx, ending, case, prewarm))
     child.start()
     tx.close()
     start = time.monotonic()
     state = Watch(start, start, start, start + 10)
     inner = outer = work = 0
+    first_sample = None
     peak = [0.0, 0.0, 0.0]
     minimum = initial
     ready = done = False
@@ -119,6 +138,8 @@ def compare(case="normal"):
                 if kind == "ready":
                     ready = True
                 elif kind == "sample":
+                    if not inner:
+                        first_sample = round(1000 * (at - start))
                     inner += 1
                     peak[1] = max(peak[1], at - state.internal)
                     if at - state.internal > FRESH:
@@ -164,6 +185,7 @@ def compare(case="normal"):
         external=outer,
         internal=inner,
         progress=work,
+        first_sample_ms=first_sample,
         max_gap_ms=[round(1000 * t) for t in peak],
         elapsed_ms=round(1000 * (time.monotonic() - start)),
         available_min_mib=minimum,

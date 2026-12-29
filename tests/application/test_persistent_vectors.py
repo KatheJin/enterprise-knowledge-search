@@ -190,3 +190,106 @@ def test_partial_cancel_changed_model_corrupt_candidate_and_live_source(index, s
         moved.step(token, provider=change)
     with moved.session() as (db, p):
         assert not db.scalar(text("SELECT count(*) FROM vectors WHERE profile=:profile"), p)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing",
+        "extra",
+        "substitution",
+        "missing_vector",
+        "payload",
+        "checksum",
+        "wrong_model",
+        "wrong_recipe",
+        "profile",
+        "state",
+        "cursor",
+        "stamp",
+        "detached_checksum",
+        "version_checksum",
+        "manifest",
+        "wrong_epoch",
+        "dimension",
+    ],
+)
+def test_rollback_preserves_active_and_epoch(
+    index, space, writer, corpora, monkeypatch, fault, capfd
+):
+    from experiments.workbench import persistent
+
+    docs = [put(space, writer, i) for i in range(BATCH + 2)]
+    index.create()
+    assert index.run() == len(docs)
+    index.publish()
+    corpora.remove(space.writer, space.corpus, docs[0])
+    put(space, writer, 1, "current revision")
+    current = candidate(index, digest("synthetic-v2"))
+    current.create()
+    assert current.run() == len(docs) - 1
+    current.publish()
+
+    def serving():
+        with current.session() as (db, p):
+            return tuple(
+                db.execute(
+                    text("""
+                SELECT active,previous,epoch FROM serving WHERE tenant_id=:t AND corpus=:c
+            """),
+                    p,
+                ).one()
+            )
+
+    before = serving()
+    original = current.query("group3")
+    assert original and before[2] == 2
+    changes = {
+        "missing": "DELETE FROM members WHERE id=:j AND seq=:last",
+        "extra": """INSERT INTO members(tenant_id,corpus,id,seq,doc,ver)
+                        VALUES(:t,:c,:j,-1,:other,:other)""",
+        "substitution": "UPDATE members SET seq=CASE WHEN seq=0 THEN -1 ELSE seq END WHERE id=:j",
+        "missing_vector": "DELETE FROM vectors WHERE profile=:profile AND doc=:target",
+        "payload": "UPDATE vectors SET payload='[]' WHERE profile=:profile AND doc=:target",
+        "checksum": "UPDATE vectors SET checksum='invalid' WHERE profile=:profile AND doc=:target",
+        "profile": "UPDATE builds SET profile='wrong' WHERE id=:j",
+        "state": "UPDATE builds SET state='failed' WHERE id=:j",
+        "cursor": "UPDATE builds SET cursor_at=total-1 WHERE id=:j",
+        "stamp": "UPDATE builds SET stamp='different' WHERE id=:j",
+        "manifest": "UPDATE builds SET manifest=NULL WHERE id=:j",
+    }
+    with index.session() as (db, p):
+        target = {"detached_checksum": docs[0], "version_checksum": docs[1]}.get(fault, docs[2])
+        p.update(target=target, other=uuid4(), last=len(docs) - 1)
+        if fault in ("detached_checksum", "version_checksum"):
+            assert db.execute(text(changes["checksum"]), p).rowcount == 1
+        elif fault == "dimension":
+            ver = db.scalar(text("SELECT ver FROM members WHERE id=:j AND doc=:target"), p)
+            p["bad"] = persistent.checksum(p, target, ver, [[1]])
+            assert (
+                db.execute(
+                    text("""
+                UPDATE vectors SET payload='[[1]]', checksum=:bad
+                WHERE profile=:profile AND doc=:target
+            """),
+                    p,
+                ).rowcount
+                == 1
+            )
+        elif fault in changes:
+            db.execute(text(changes[fault]), p)
+            if fault == "substitution":
+                # All rows still have valid vectors and contiguous sequence numbers.
+                db.execute(text("UPDATE members SET seq=0 WHERE id=:j AND seq=1"), p)
+                db.execute(text("UPDATE members SET seq=1 WHERE id=:j AND seq=-1"), p)
+    with monkeypatch.context() as patch:
+        old = replace(index, model=current.model) if fault == "wrong_model" else index
+        if fault == "wrong_recipe":
+            patch.setattr(persistent, "RECIPE", "different")
+        with pytest.raises(Refused):
+            old.publish(rollback_epoch=1 if fault == "wrong_epoch" else 2)
+    assert serving() == before
+    assert current.query("group3") == original
+    with capfd.disabled():
+        print("Rollback refused and serving unchanged:", fault)

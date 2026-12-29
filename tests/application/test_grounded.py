@@ -321,7 +321,10 @@ def test_generation_redaction_and_prompt_boundary(monkeypatch):
                 models=[dict(name=m, digest="b" * 64) for m in (model.chat, model.embedding)]
             )
         if path == "/api/show":
-            return dict(model_info={"family": "local"})
+            return dict(
+                model_info={"family": "local"},
+                capabilities=["embedding" if payload["model"] == model.embedding else "completion"],
+            )
         if path == "/api/embed":
             return dict(model=model.embedding, embeddings=[[0, 1] for _ in payload["input"]])
         assert path == "/api/chat" and not payload["stream"] and "tools" not in payload
@@ -589,6 +592,7 @@ def test_local_model_must_be_installed_and_identified(monkeypatch, fault):
         assert path == "/api/show"
         return dict(
             model_info={} if fault == "unidentified" else {"family": "local"},
+            capabilities=["completion"],
             remote_host="remote" if fault == "remote" else "",
         )
 

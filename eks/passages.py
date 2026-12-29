@@ -66,6 +66,8 @@ class Passage:
     end: int
     page: int | None
     text: str
+    cut_left: bool = False
+    cut_right: bool = False
 
     def public(self, score):
         return dict(
@@ -103,6 +105,10 @@ def regions(doc):
         raise LimitReached()
 
 
+def sentence_break(text, at):
+    return text[at] in "\r\n!?。！？" or (text[at] == "." and not text[at + 1 : at + 2].isdecimal())
+
+
 def passages(docs):
     result = []
     count = 0
@@ -111,6 +117,7 @@ def passages(docs):
         if n > MAX_DOCS or count > MAX_CHARS:
             raise LimitReached()
         for start, stop, number in regions(doc):
+            first = start
             while start < stop:
                 end = min(stop, start + WIDTH)
                 if end < stop:
@@ -126,6 +133,13 @@ def passages(docs):
                 if value:
                     if len(result) >= MAX_CHUNKS:
                         raise LimitReached()
+                    before = begin - 1
+                    while before >= first and doc.body[before] in " \t":
+                        before -= 1
+                    last = begin + len(value)
+                    after = last
+                    while after < stop and doc.body[after] in " \t":
+                        after += 1
                     result.append(
                         Passage(
                             doc.document,
@@ -135,6 +149,10 @@ def passages(docs):
                             begin + len(value),
                             number,
                             value,
+                            before >= first and not sentence_break(doc.body, before),
+                            after < stop
+                            and doc.body[after] not in "\r\n"
+                            and not sentence_break(doc.body, last - 1),
                         )
                     )
                 if end == stop:

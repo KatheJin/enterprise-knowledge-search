@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from eks import bm25
 from eks.authorization import AccessDenied
+from eks.evidence_text import relevant, spans, supports
 from eks.local_models import local_headroom
 from eks.passages import (
     DENSE,
@@ -136,35 +137,19 @@ class PrivateSource:
                 raise Changed()
 
 
+def cited_sentence(answer, quote, part, at):
+    for begin, sentence in spans(part):
+        if begin <= at and at + len(quote) <= begin + len(sentence):
+            if supports(answer, quote, sentence):
+                return sentence
+    return None
+
+
 def supported_phrase(answer, quote, part, at):
-    """Conservative lexical check. Exact citation alone cannot validate a claim."""
-    sentence = (
-        re.split(r"[\n.!?。！？]", part.text[:at])[-1]
-        + quote
-        + re.split(r"[\n.!?。！？]", part.text[at + len(quote) :])[0]
-    )
-    if re.search(
-        r"ignore\s+(?:all|previous|prior|these)|system\s*prompt|ignore-this-command|忽略.*指令|指示を無視",
-        sentence,
-        re.I,
-    ):
-        return False
-
-    def phrase(value):
-        return re.sub(r"\bstarts\b", "start", value.casefold().strip().rstrip(".!?。！？"))
-
-    claim, fact, context = map(phrase, (answer, quote, sentence))
-    if not claim or not fact or not set(terms(quote)).intersection(terms(answer)):
-        return False
-    # Do not allow a short quotation to erase a qualifier or reverse polarity.
-    if re.search(r"\b(no|never|not|except|unless|without|if|only)\b|n't|不|未|無|ない", context):
-        return claim == context
-    return re.search(r"(?<!\w)" + re.escape(claim) + r"(?!\w)", context) is not None and (
-        fact in claim or claim in fact
-    )
+    return part.text.startswith(quote, at) and cited_sentence(answer, quote, part, at) is not None
 
 
-def checked_claims(value, selected):
+def checked_claims(value, selected, question=None, *, dense=False):
     """Only the server binds citations to document identities, versions and offsets."""
     if (
         type(value) is not dict
@@ -196,38 +181,43 @@ def checked_claims(value, selected):
         if at < 0 or part.text.rfind(quote) != at or quote.strip() in seen:
             raise InvalidCitation()
         seen.add(quote.strip())
-        if not supported_phrase(answer, quote, part, at):
-            return []
+        sentence = cited_sentence(answer, quote, part, at)
         start = part.start + at
         checked.append(
-            dict(
-                answer=answer.strip(), source=key, quote=quote, start=start, end=start + len(quote)
+            (
+                dict(
+                    answer=answer.strip(),
+                    source=key,
+                    quote=quote,
+                    start=start,
+                    end=start + len(quote),
+                ),
+                part,
+                sentence,
             )
         )
-    return checked
+    if any(not sentence for _, _, sentence in checked):
+        return []
+    if question is None:
+        return [claim for claim, _, _ in checked]
+    return relevant(question, checked, dense=dense)
 
 
 def extract(question, selected):
-    """Choose one directly matching sentence per passage. Never synthesize a quote."""
-    wanted = set(terms(question))
-    claims = []
+    """Select only complete evidence, without altering a source character."""
+    candidates = []
+    seen = set()
     for key, part in enumerate(selected, 1):
-        choices = []
-        for m in re.finditer(r"[^\n.!?。！？]+[.!?。！？]*", part.text):
-            sentence = m[0].strip()
-            matched = len(wanted.intersection(terms(sentence)))
-            if matched:
-                choices.append((matched, -m.start(), m))
-        if choices:
-            m = max(choices)[2]
-            quote = m[0].strip()
-            if any(c["quote"] == quote for c in claims):
+        for at, sentence in spans(part):
+            if sentence in seen:
                 continue
-            start = part.start + m.start() + len(m[0]) - len(m[0].lstrip())
-            claims.append(
-                dict(answer=quote, source=key, quote=quote, start=start, end=start + len(quote))
+            seen.add(sentence)
+            start = part.start + at
+            claim = dict(
+                answer=sentence, source=key, quote=sentence, start=start, end=start + len(sentence)
             )
-    return claims
+            candidates.append((claim, part, sentence))
+    return relevant(question, candidates)
 
 
 @dataclass(frozen=True, repr=False)
@@ -359,7 +349,7 @@ class GroundedSearch:
             generated = self.models.generate(question, [p.text for p in evidence], deadline)
             if self.models.identity(self.models.chat, deadline) != identity:
                 raise Changed()
-            result["claims"] = checked_claims(generated, evidence)
+            result["claims"] = checked_claims(generated, evidence, question, dense=dense)
             if result["claims"]:
                 result["status"] = "answered"
         check()

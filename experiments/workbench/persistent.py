@@ -11,7 +11,7 @@ from hashlib import sha256
 from sqlalchemy import text
 
 from eks.authorization import AccessDenied, bind_identity
-from eks.passages import Document, dense_unit, passages, terms
+from eks.passages import Document, ModelUnavailable, dense_unit, passages, terms
 from experiments.workbench.jobs import Job, Refused, digest
 
 BATCH = 8
@@ -76,7 +76,7 @@ def install(job):
         db.execute(
             text(f"""CREATE TABLE {schema}.builds(
             tenant_id uuid,corpus uuid,id uuid,actor uuid NOT NULL,profile text NOT NULL,
-            stamp text NOT NULL,total integer NOT NULL,base bigint NOT NULL,
+            stamp text NOT NULL,total integer NOT NULL,base bigint NOT NULL,manifest text,
             cursor_at integer DEFAULT 0 NOT NULL,state text NOT NULL DEFAULT 'pending',
             fence bigint NOT NULL DEFAULT 0,lease timestamptz,
             PRIMARY KEY(tenant_id,corpus,id),CHECK(cursor_at BETWEEN 0 AND total),
@@ -153,9 +153,16 @@ class Index:
             """),
                 p,
             )
-            self.lock(db, p)
+            job = self.lock(db, p)
+            manifest = self.manifest(db, p, job, check_vectors=False)
+            db.execute(
+                text("""
+                UPDATE builds SET manifest=:manifest WHERE tenant_id=:t AND corpus=:c AND id=:j
+            """),
+                dict(p, manifest=manifest),
+            )
 
-    def lock(self, db, p):
+    def lock(self, db, p, *, current=True):
         job = db.execute(
             text("""
             SELECT * FROM builds WHERE tenant_id=:t AND corpus=:c AND id=:j AND actor=:a
@@ -163,9 +170,47 @@ class Index:
         """),
             p,
         ).one_or_none()
-        if job is None or job.stamp != db.scalar(text("SELECT stamp FROM library.indexes()")):
+        if (
+            job is None
+            or current
+            and job.stamp != db.scalar(text("SELECT stamp FROM library.indexes()"))
+        ):
             raise Refused()
         return job
+
+    def manifest(self, db, p, job, *, check_vectors):
+        # This is an integrity scan of derived records, not a disclosure query.
+        # A LIVE join would hide corruption in superseded or withdrawn members.
+        signature = sha256(
+            digest(
+                [str(p[k]) for k in ("t", "c", "a", "j", "profile")]
+                + [job.stamp, job.total, job.base]
+            ).encode()
+        )
+        if check_vectors:
+            columns = "v.payload, v.checksum"
+            join = """LEFT JOIN vectors v ON v.tenant_id=m.tenant_id AND v.corpus=m.corpus
+                       AND v.doc=m.doc AND v.ver=m.ver AND v.profile=:profile"""
+        else:
+            columns, join = "NULL, NULL", ""
+        count = 0
+        with db.execute(
+            text(f"""
+            SELECT m.seq,m.doc,m.ver,{columns} FROM members m {join}
+            WHERE m.tenant_id=:t AND m.corpus=:c AND m.id=:j ORDER BY m.seq
+        """).execution_options(yield_per=BATCH),
+            p,
+        ) as rows:
+            for row in rows:
+                if row.seq != count or count >= job.total:
+                    raise Refused()
+                signature.update(row.doc.bytes + row.ver.bytes)
+                if check_vectors:
+                    self.checked(p, row)
+                count += 1
+        if count != job.total:
+            raise Refused()
+        return signature.hexdigest()
 
     def claim(self):
         with self.session() as (db, p):
@@ -208,7 +253,10 @@ class Index:
     def checked(p, row):
         if row.checksum != checksum(p, row.doc, row.ver, row.payload):
             raise Refused()
-        validate(row.payload)
+        try:
+            validate(row.payload)
+        except ModelUnavailable:
+            raise Refused() from None
         return row.doc, row.payload
 
     def step(self, token, *, stop=None, interrupt=None, provider=encode):
@@ -297,9 +345,19 @@ class Index:
             slot = db.execute(
                 text("SELECT * FROM serving WHERE tenant_id=:t AND corpus=:c FOR UPDATE"), p
             ).one()
-            if rollback_epoch is None:
-                j = self.lock(db, p)
-                if j.base != slot.epoch or j.state != "complete" or j.cursor_at != j.total:
+            rollback = rollback_epoch is not None
+            if rollback and (slot.previous != p["j"] or rollback_epoch != slot.epoch):
+                raise Refused()
+            j = self.lock(db, p, current=not rollback)
+            if j.state != "complete" or j.cursor_at != j.total:
+                raise Refused()
+            # Disposable per-fixture tables. Block inserts, updates and deletes until
+            # the slot switch commits, including inserts outside the manifest range.
+            db.execute(text("LOCK TABLE members, vectors IN SHARE MODE"))
+            if self.manifest(db, p, j, check_vectors=True) != j.manifest:
+                raise Refused()
+            if not rollback:
+                if j.base != slot.epoch:
                     raise Refused()
                 # A full sequence and the exact current key set are both required.
                 for _ in self.scan(db, p, j.total, complete=True):
@@ -308,15 +366,14 @@ class Index:
                     raise Refused()
                 stamp = j.stamp
             else:
-                if slot.previous != p["j"] or rollback_epoch != slot.epoch:
-                    raise Refused()
                 stamp = db.scalar(text("SELECT stamp FROM library.indexes()"))
             if not db.scalar(
                 text("""
                 UPDATE serving SET previous=active,active=:j,epoch=epoch+1
                 WHERE tenant_id=:t AND corpus=:c AND epoch=:epoch
                 AND :stamp=(SELECT stamp FROM library.indexes())
-                AND EXISTS(SELECT FROM builds WHERE id=:j AND profile=:profile AND state='complete')
+                AND EXISTS(SELECT FROM builds WHERE tenant_id=:t AND corpus=:c AND id=:j
+                    AND actor=:a AND profile=:profile AND state='complete' AND cursor_at=total)
                 RETURNING true"""),
                 dict(p, epoch=slot.epoch, stamp=stamp),
             ):
