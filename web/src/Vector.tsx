@@ -1,3 +1,4 @@
+import { tr, statusText } from "./locale"
 import { useEffect, useRef, useState } from "react"
 import { ArrowUpRight, BookOpen, FileText, Quote, Search, Sparkles } from "lucide-react"
 import { Failure, message, request, type Corpus, type Detail } from "./api"
@@ -27,7 +28,15 @@ type Result = {
   claims: Claim[]
   passages: number
   status: "search" | "insufficient" | "answered" | "extracted"
-  reason?: "clipped" | "incomplete" | "no_evidence" | "attribute_term_missing" | "ambiguous" | "qualifier" | "conflict" | "version_changed"
+  reason?:
+    | "clipped"
+    | "incomplete"
+    | "no_evidence"
+    | "attribute_term_missing"
+    | "ambiguous"
+    | "qualifier"
+    | "conflict"
+    | "version_changed"
 }
 type Capability = { semantic: boolean; generate: boolean; saved?: boolean }
 type Action = "vector/search" | "extract" | "ask" | "saved/search"
@@ -35,21 +44,36 @@ const SPARSE = "tfidf-passages-v1"
 const DENSE = "local-dense-v1"
 
 function explain(e: unknown) {
-  if (e instanceof Error && e.name==="TimeoutError") return "Timed out waiting for a response. No automatic retry."
+  if (e instanceof Error && e.name === "TimeoutError")
+    return tr("Timed out waiting for a response. No automatic retry.")
   if (e instanceof Failure) {
-    if (e.reason === "model_capability") return "Model capability mismatch. Ask your operator to check the configured model."
-    if (e.reason === "model_disabled") return "Model access is off. Use TF-IDF and Extract quotes or configure a trusted offline model."
-    if (e.reason === "model_offline") return "Local model service offline. Check the offline service and try again."
-    if (e.reason === "model_timeout") return "Local model timed out. No automatic retry."
-    if (e.reason === "model_missing") return "The selected model is missing. Check the installed tag with your operator."
-    if (e.reason === "model_memory") return "Not enough memory for the model. Free memory or choose TF-IDF with Extract quotes."
-    if (e.reason === "citation_invalid") return "The citation could not be verified. Use Extract quotes to inspect the source."
-    if (e.status === 409) return "The library or model changed. Refresh before trying again."
+    if (e.reason === "model_capability")
+      return tr("Model capability mismatch. Ask your operator to check the configured model.")
+    if (e.reason === "model_disabled")
+      return tr(
+        "Model access is off. Use TF-IDF and Extract quotes or configure a trusted offline model.",
+      )
+    if (e.reason === "model_offline")
+      return tr("Local model service offline. Check the offline service and try again.")
+    if (e.reason === "model_timeout") return tr("Local model timed out. No automatic retry.")
+    if (e.reason === "model_missing")
+      return tr("The selected model is missing. Check the installed tag with your operator.")
+    if (e.reason === "model_memory")
+      return tr(
+        "Not enough memory for the model. Free memory or choose TF-IDF with Extract quotes.",
+      )
+    if (e.reason === "citation_invalid")
+      return tr("The citation could not be verified. Use Extract quotes to inspect the source.")
+    if (e.status === 409) return tr("The library or model changed. Refresh before trying again.")
     if (e.status === 413)
-      return "The input or processing time exceeded the limit. Try a smaller library or a shorter question."
+      return tr(
+        "The input or processing time exceeded the limit. Try a smaller library or a shorter question.",
+      )
     if (e.status === 503)
-      return "The local model is unavailable or its answer could not be verified. Check the model and try again."
-    if (e.status === 403) return "Access or index availability changed. Refresh your library."
+      return tr(
+        "The local model is unavailable or its answer could not be verified. Check the model and try again.",
+      )
+    if (e.status === 403) return tr("Access or index availability changed. Refresh your library.")
   }
   return message(e)
 }
@@ -70,7 +94,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
     pending.current?.abort()
     reset()
     setBusy("")
-    setError("Stopped waiting. A local model call already in progress may still finish.")
+    setError(tr("Stopped waiting. A local model call already in progress may still finish."))
   }
   function reset() {
     setResult(undefined)
@@ -107,7 +131,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
 
   const blocked = !!busy || !cap || !query.trim() || !corpus.documents
   async function run(action: Action) {
-    if (blocked || pending.current && !pending.current.signal.aborted) return
+    if (blocked || (pending.current && !pending.current.signal.aborted)) return
     reset()
     const attempt = new AbortController()
     pending.current = attempt
@@ -115,20 +139,22 @@ export function PassageSearch({ corpus, token, expire }: Props) {
     const saved = action === "saved/search"
     setBusy(
       action === "ask"
-        ? "Checking evidence and preparing an answer…"
-        : "Finding relevant passages…",
+        ? tr("Checking evidence and preparing an answer…")
+        : tr("Finding relevant passages…"),
     )
     try {
       const next = await request<Result>(
         action,
         token,
-        saved ? {corpus:corpus.id,query:query.trim(),top_k:8} : {
-          corpus: corpus.id,
-          query: query.trim(),
-          hybrid,
-          profile,
-          top_k: action === "vector/search" ? 8 : 4,
-        },
+        saved
+          ? { corpus: corpus.id, query: query.trim(), top_k: 8 }
+          : {
+              corpus: corpus.id,
+              query: query.trim(),
+              hybrid,
+              profile,
+              top_k: action === "vector/search" ? 8 : 4,
+            },
         undefined,
         signal,
         125000,
@@ -142,18 +168,23 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         throw new Failure(409)
       if (!signal.aborted) setResult(next)
     } catch (e) {
-      if (!signal.aborted && saved && e instanceof Failure && e.status===409) {
-        setError("Saved index unavailable or changed. Refresh or explicitly choose Find passages.")
+      if (!signal.aborted && saved && e instanceof Failure && e.status === 409) {
+        setError(
+          tr("Saved index unavailable or changed. Refresh or explicitly choose Find passages."),
+        )
         return
       }
       if (!signal.aborted) failed(e)
     } finally {
-      if (!signal.aborted) {setBusy("");pending.current=undefined}
+      if (!signal.aborted) {
+        setBusy("")
+        pending.current = undefined
+      }
     }
   }
   async function open(source: Source, claim?: Claim) {
-    if (busy || pending.current && !pending.current.signal.aborted) return
-    setBusy("Checking the current version…")
+    if (busy || (pending.current && !pending.current.signal.aborted)) return
+    setBusy(tr("Checking the current version…"))
     const attempt = new AbortController()
     pending.current = attempt
     const signal = AbortSignal.any([active.current.signal, attempt.signal])
@@ -175,7 +206,8 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         Array.from(doc.body).slice(start, end).join("") !== quote ||
         (source.page !== null &&
           !doc.file?.positions.some(
-            (p) => p.unit === "page" && p.number === source.page && p.start <= start && p.end >= end,
+            (p) =>
+              p.unit === "page" && p.number === source.page && p.start <= start && p.end >= end,
           ))
       )
         throw new Failure(409)
@@ -186,7 +218,10 @@ export function PassageSearch({ corpus, token, expire }: Props) {
     } catch (e) {
       if (!signal.aborted) failed(e)
     } finally {
-      if (!signal.aborted) {setBusy("");pending.current=undefined}
+      if (!signal.aborted) {
+        setBusy("")
+        pending.current = undefined
+      }
     }
   }
   return (
@@ -195,20 +230,41 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         <div>
           <span className="label">
             <BookOpen />
-            Knowledge base
+            {tr("Knowledge base")}
           </span>
           <h1>{corpus.name}</h1>
           <p>
-            {corpus.documents.toLocaleString()} documents <span>·</span> Passage search and cited
-            answers
+            {corpus.documents.toLocaleString(document.documentElement.lang)} {tr("documents")}{" "}
+            <span>·</span> {tr("Passage search and cited answers")}
           </p>
         </div>
       </div>
-      <div className="capabilities" aria-label="Availability">
-        <span>FTS · {corpus.state==="ready"&&!corpus.fresh?"stale":corpus.state}</span>
-        <span>BM25 · {corpus.bm_state}</span><span>TF-IDF · available</span>
-        {cap && <><span>Embedding · {result?.checked_embedding?"checked for this result":cap.semantic?"configured, unverified":"off"}</span>
-        <span>Generator · {result?.checked_generator?"checked for this result":cap.generate?"configured, unverified":"off"}</span></>}
+      <div className="capabilities" aria-label={tr("Availability")}>
+        <span>FTS · {corpus.state === "ready" && !corpus.fresh ? "stale" : corpus.state}</span>
+        <span>
+          {tr("BM25 ·")} {statusText(corpus.bm_state)}
+        </span>
+        <span>{tr("TF-IDF · available")}</span>
+        {cap && (
+          <>
+            <span>
+              {tr("Embedding ·")}{" "}
+              {result?.checked_embedding
+                ? tr("checked for this result")
+                : cap.semantic
+                  ? tr("configured, unverified")
+                  : tr("off")}
+            </span>
+            <span>
+              {tr("Generator ·")}{" "}
+              {result?.checked_generator
+                ? tr("checked for this result")
+                : cap.generate
+                  ? tr("configured, unverified")
+                  : tr("off")}
+            </span>
+          </>
+        )}
       </div>
       <form
         className="question-card"
@@ -218,8 +274,8 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         }}
       >
         <textarea
-          aria-label="Question or search terms"
-          placeholder="Ask a question or describe the passage you need…"
+          aria-label={tr("Question or search terms")}
+          placeholder={tr("Ask a question or describe the passage you need…")}
           rows={3}
           maxLength={512}
           value={query}
@@ -238,9 +294,9 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         <div className="vector-tools">
           <div className="options">
             <label>
-              Vectors
+              {tr("Vectors")}
               <select
-                aria-label="Vectors"
+                aria-label={tr("Vectors")}
                 value={profile}
                 disabled={!!busy || !cap}
                 onChange={(e) => {
@@ -248,9 +304,10 @@ export function PassageSearch({ corpus, token, expire }: Props) {
                   setProfile(e.target.value)
                 }}
               >
-                <option value={SPARSE}>Local TF-IDF</option>
+                <option value={SPARSE}>{tr("Local TF-IDF")}</option>
                 <option value={DENSE} disabled={!cap?.semantic}>
-                  Semantic{cap?.semantic ? "" : " · not configured"}
+                  {tr("Semantic")}
+                  {cap?.semantic ? "" : " " + tr("· not configured")}
                 </option>
               </select>
             </label>
@@ -264,7 +321,8 @@ export function PassageSearch({ corpus, token, expire }: Props) {
                   setHybrid(e.target.checked)
                 }}
               />
-              Include BM25{corpus.bm_state !== "ready" ? " · unavailable" : ""}
+              {tr("Include BM25")}
+              {corpus.bm_state !== "ready" ? tr(" · unavailable") : ""}
             </label>
           </div>
           <small>{query.length}/512</small>
@@ -272,10 +330,13 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         <div className="vector-actions">
           <button disabled={blocked}>
             <Search />
-            Find passages
+            {tr("Find passages")}
           </button>
-          {cap?.saved && <button type="button" disabled={blocked}
-            onClick={()=>run("saved/search")}>Search saved index</button>}
+          {cap?.saved && (
+            <button type="button" disabled={blocked} onClick={() => run("saved/search")}>
+              {tr("Search saved index")}
+            </button>
+          )}
           <button
             type="button"
             className={cap?.generate ? "" : "primary"}
@@ -283,7 +344,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             onClick={() => run("extract")}
           >
             <Quote />
-            Extract quotes
+            {tr("Extract quotes")}
           </button>
           <button
             type="button"
@@ -292,41 +353,64 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             onClick={() => run("ask")}
           >
             <Sparkles />
-            Ask AI
+            {tr("Ask AI")}
           </button>
         </div>
       </form>
       {!corpus.documents ? (
-        <p className="rag-help">Import files to start searching.</p>
+        <p className="rag-help">{tr("Import files to start searching.")}</p>
       ) : (
         <p className="rag-help">
           {profile === SPARSE
-            ? "TF-IDF matches shared terms without a model."
-            : "Semantic search sends the query and current passages to your configured local model."}{" "}
-          {cap?.saved && "Search saved index uses only stored term counts, independently of these settings. "}
+            ? tr("TF-IDF matches shared terms without a model.")
+            : tr(
+                "Semantic search sends the query and current passages to your configured local model.",
+              )}{" "}
+          {cap?.saved &&
+            tr(
+              "Search saved index uses only stored term counts, independently of these settings.",
+            ) + " "}
           {cap?.generate
-            ? "Ask AI sends your question and up to four passages to the local generator."
-            : "Ask AI requires a configured local generator."}
+            ? tr("Ask AI sends your question and up to four passages to the local generator.")
+            : tr("Ask AI requires a configured local generator.")}
         </p>
       )}
-      {busy && <div className="row"><p role="status">{busy}</p><button onClick={cancel}>Cancel request</button></div>}
-      {error && <p role="alert">{error}</p>}
+      {busy && (
+        <div className="row">
+          <p role="status">{statusText(busy)}</p>
+          <button onClick={cancel}>{tr("Cancel request")}</button>
+        </div>
+      )}
+      {error && <p role="alert">{statusText(error)}</p>}
       {result && (
         <div aria-live="polite" className="passage-results">
-          {result.profile==="saved-tf-v1" && <p className="coverage">
-            Saved index · hashed terms only · epoch {result.epoch} · {result.coverage} current files
-            {result.stale && ". Index stale. Uncovered files are excluded. Rebuild or use Find passages."}
-          </p>}
+          {result.profile === "saved-tf-v1" && (
+            <p className="coverage">
+              {tr("Saved index · hashed terms only · epoch")} {result.epoch} · {result.coverage}{" "}
+              {tr("current files")}
+              {result.stale &&
+                tr(". Index stale. Uncovered files are excluded. Rebuild or use Find passages.")}
+            </p>
+          )}
           {result.status === "insufficient" && (
             <p className="coverage">
-              Not enough supporting evidence. {result.reason==="clipped"?"A complete condition or sentence could not be verified.":
-              result.reason==="conflict"?"Selected statements disagree. Compare their dates and conditions.":
-              result.reason==="ambiguous"?"Specify the exact subject and property.":
-              result.reason==="qualifier"?"Check the unit, condition or period of validity.":
-              result.reason==="version_changed"?"Version changed. Refresh before trying again.":
-              result.reason==="attribute_term_missing"?"A requested attribute term was missing from the selected passages.":
-              result.reason==="incomplete"?"The proposed evidence did not establish all requested details.":"Try a more specific question."}
-              {" "}Review the visible passages below or narrow the question.
+              {tr("Not enough supporting evidence.")}{" "}
+              {result.reason === "clipped"
+                ? tr("A complete condition or sentence could not be verified.")
+                : result.reason === "conflict"
+                  ? tr("Selected statements disagree. Compare their dates and conditions.")
+                  : result.reason === "ambiguous"
+                    ? tr("Specify the exact subject and property.")
+                    : result.reason === "qualifier"
+                      ? tr("Check the unit, condition or period of validity.")
+                      : result.reason === "version_changed"
+                        ? tr("Version changed. Refresh before trying again.")
+                        : result.reason === "attribute_term_missing"
+                          ? tr("A requested attribute term was missing from the selected passages.")
+                          : result.reason === "incomplete"
+                            ? tr("The proposed evidence did not establish all requested details.")
+                            : tr("Try a more specific question.")}{" "}
+              {tr("Review the visible passages below or narrow the question.")}
             </p>
           )}
           {result.claims.length > 0 && (
@@ -335,12 +419,12 @@ export function PassageSearch({ corpus, token, expire }: Props) {
                 {result.status === "extracted" ? (
                   <>
                     <Quote />
-                    Quotes from your files
+                    {tr("Quotes from your files")}
                   </>
                 ) : (
                   <>
                     <Sparkles />
-                    Generated answer
+                    {tr("Generated answer")}
                   </>
                 )}
               </h2>
@@ -352,12 +436,12 @@ export function PassageSearch({ corpus, token, expire }: Props) {
                     {result.status === "answered" && <blockquote>{c.quote}</blockquote>}
                     <button
                       disabled={!!busy}
-                      aria-label={"Open citation " + (i + 1)}
+                      aria-label={tr("Open citation") + " " + (i + 1)}
                       onClick={() => open(src, c)}
                     >
                       <span>
-                        [{i+1}] {src.name} · Version {src.version_id.slice(0,8)}
-                        {src.page ? " · Page " + src.page : ""}
+                        [{i + 1}] {src.name} {tr("· Version")} {src.version_id.slice(0, 8)}
+                        {src.page ? " · " + tr("Page") + " " + src.page : ""}
                       </span>
                       <ArrowUpRight />
                     </button>
@@ -366,7 +450,9 @@ export function PassageSearch({ corpus, token, expire }: Props) {
               })}
               {result.status === "answered" && (
                 <small>
-                  Generated text can be inaccurate. Check the highlighted source for each claim.
+                  {tr(
+                    "Generated text can be inaccurate. Check the highlighted source for each claim.",
+                  )}
                 </small>
               )}
             </section>
@@ -374,22 +460,29 @@ export function PassageSearch({ corpus, token, expire }: Props) {
           <div className="row">
             <h2>
               <FileText />
-              Retrieved passages
+              {tr("Retrieved passages")}
             </h2>
-            <small>{result.passages} passages searched</small>
+            <small>
+              {result.passages} {tr("passages searched")}
+            </small>
           </div>
           {!result.hits.length && result.status === "search" && (
-            <p className="rag-help">No matching passage. Try different terms.</p>
+            <p className="rag-help">{tr("No matching passage. Try different terms.")}</p>
           )}
           {result.hits.map((s, i) => (
-            <button className="hit" key={s.document_id + "/" + s.start} disabled={!!busy} onClick={() => open(s)}>
+            <button
+              className="hit"
+              key={s.document_id + "/" + s.start}
+              disabled={!!busy}
+              onClick={() => open(s)}
+            >
               <span className="rank">[{i + 1}]</span>
               <span className="hitText">
                 <strong>{s.name}</strong>
                 <span>{s.quote}</span>
                 <small>
-                  {s.page ? "Page " + s.page + " · " : ""}
-                  {result.hybrid ? "Fusion" : "Cosine"} {s.score.toFixed(4)}
+                  {s.page ? tr("Page") + " " + s.page + " · " : ""}
+                  {result.hybrid ? tr("Fusion") : tr("Cosine")} {s.score.toFixed(4)}
                 </small>
               </span>
               <ArrowUpRight />
@@ -400,8 +493,19 @@ export function PassageSearch({ corpus, token, expire }: Props) {
       {detail && (
         <Reader
           key={citation}
-          navigation={citation>=0 && result && result.claims.length>1 ? {index:citation,count:result.claims.length,pending:!!busy,
-            move:i=>{const c=result.claims[i];void open(result.hits[c.source-1],c)}}:undefined}
+          navigation={
+            citation >= 0 && result && result.claims.length > 1
+              ? {
+                  index: citation,
+                  count: result.claims.length,
+                  pending: !!busy,
+                  move: (i) => {
+                    const c = result.claims[i]
+                    void open(result.hits[c.source - 1], c)
+                  },
+                }
+              : undefined
+          }
           doc={detail}
           corpus={corpus.id}
           token={token}

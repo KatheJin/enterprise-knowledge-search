@@ -1,3 +1,4 @@
+import { tr } from "./locale"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, Download, FileText, X } from "lucide-react"
 import { download, request, Failure, type Detail } from "./api"
@@ -22,7 +23,7 @@ type Props = {
   token: string
   close: () => void
   failed: (e: unknown) => void
-  navigation?: { index:number; count:number; move:(i:number)=>void; pending:boolean }
+  navigation?: { index: number; count: number; move: (i: number) => void; pending: boolean }
 }
 export function Reader({ doc, corpus, token, close, failed, navigation }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
@@ -118,27 +119,41 @@ export function Reader({ doc, corpus, token, close, failed, navigation }: Props)
       <div className="row">
         <button onClick={close}>
           <ArrowLeft />
-          Back to results
+          {tr("Back to results")}
         </button>
-        <button aria-label="Close document" onClick={close}>
+        <button aria-label={tr("Close document")} onClick={close}>
           <X />
         </button>
       </div>
-      <h2 id="doc-heading">{doc.title?.trim() || "Untitled document"}</h2>
-      {navigation && <div className="row">
-        <button disabled={busy||navigation.pending||navigation.index===0} onClick={()=>navigation.move(navigation.index-1)}>Previous citation</button>
-        <small>{navigation.index+1} / {navigation.count}</small>
-        <button disabled={busy||navigation.pending||navigation.index===navigation.count-1} onClick={()=>navigation.move(navigation.index+1)}>Next citation</button>
-      </div>}
+      <h2 id="doc-heading">{doc.title?.trim() || tr("Untitled document")}</h2>
+      {navigation && (
+        <div className="row">
+          <button
+            disabled={busy || navigation.pending || navigation.index === 0}
+            onClick={() => navigation.move(navigation.index - 1)}
+          >
+            {tr("Previous citation")}
+          </button>
+          <small>
+            {navigation.index + 1} / {navigation.count}
+          </small>
+          <button
+            disabled={busy || navigation.pending || navigation.index === navigation.count - 1}
+            onClick={() => navigation.move(navigation.index + 1)}
+          >
+            {tr("Next citation")}
+          </button>
+        </div>
+      )}
       <small>
         <FileText />
-        {doc.source_locator || "Unavailable"} · {doc.language || "Unknown language"}
+        {doc.source_locator || tr("Unavailable")} · {doc.language || tr("Unknown language")}
       </small>
       {doc.file && (
         <div className="file-bar">
           <span>
-            {doc.file.format.toUpperCase()} · {doc.file.positions.length} source{" "}
-            {doc.file.positions.length === 1 ? "position" : "positions"}
+            {doc.file.format.toUpperCase()} · {doc.file.positions.length} {tr("source")}{" "}
+            {doc.file.positions.length === 1 ? tr("position") : tr("positions")}
           </span>
           <button
             disabled={busy}
@@ -153,7 +168,7 @@ export function Reader({ doc, corpus, token, close, failed, navigation }: Props)
               }
             }}
           >
-            <Download /> Download original
+            <Download /> {tr("Download original")}
           </button>
         </div>
       )}
@@ -165,8 +180,8 @@ export function Reader({ doc, corpus, token, close, failed, navigation }: Props)
         }}
       >
         <input
-          aria-label="Find literal text"
-          placeholder="Find literal text…"
+          aria-label={tr("Find literal text")}
+          placeholder={tr("Find literal text…")}
           value={term}
           maxLength={200}
           disabled={busy}
@@ -178,30 +193,30 @@ export function Reader({ doc, corpus, token, close, failed, navigation }: Props)
         />
         <button
           type="button"
-          aria-label="Previous match"
+          aria-label={tr("Previous match")}
           disabled={busy || !term.trim()}
           onClick={() => find(true)}
         >
           <ArrowLeft />
         </button>
         <button disabled={busy || !term.trim()}>
-          Find next <ArrowRight />
+          {tr("Find next")} <ArrowRight />
         </button>
       </form>
-      {empty && <p role="status">No literal match in this document.</p>}
+      {empty && <p role="status">{tr("No literal match in this document.")}</p>}
       {pages && span && (
         <div className="pagination">
           <button
-            aria-label="Previous PDF page"
+            aria-label={tr("Previous PDF page")}
             disabled={busy || !page}
             onClick={() => go(page - 1)}
           >
             <ArrowLeft />
           </button>
           <label>
-            Page{" "}
+            {tr("Page")}{" "}
             <select
-              aria-label="PDF page"
+              aria-label={tr("PDF page")}
               value={page}
               disabled={busy}
               onChange={(e) => go(Number(e.target.value))}
@@ -212,10 +227,10 @@ export function Reader({ doc, corpus, token, close, failed, navigation }: Props)
                 </option>
               ))}
             </select>{" "}
-            of {pages.length}
+            {tr("of")} {pages.length}
           </label>
           <button
-            aria-label="Next PDF page"
+            aria-label={tr("Next PDF page")}
             disabled={busy || page === pages.length - 1}
             onClick={() => go(page + 1)}
           >
@@ -224,7 +239,7 @@ export function Reader({ doc, corpus, token, close, failed, navigation }: Props)
         </div>
       )}
       <article tabIndex={0} key={page}>
-        <Highlight text={content || "No text on this page."} range={range} />
+        <Highlight text={content || tr("No text on this page.")} range={range} />
       </article>
     </dialog>
   )

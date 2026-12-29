@@ -336,6 +336,12 @@ try {
   }
   const login = async () => {
     await page.goto(origin)
+    const locale=page.locator(".welcome .language-menu")
+    await locale.selectOption("zh-CN")
+    await see(button("登录"))
+    await locale.selectOption("ja")
+    await see(button("ログイン"))
+    await locale.selectOption("en")
     await page.getByLabel("Local access key").fill(input.password)
     await click("Sign in")
     await see(button("Manage files"))
@@ -363,6 +369,12 @@ try {
   }
   await unlock()
   await page.getByLabel("Knowledge base name").fill(label)
+  const priorCalls=control.commands.length
+  for(const [code,field] of [["zh-CN","知识库名称"],["ja","ナレッジベース名"],["en","Knowledge base name"]]){
+    await page.locator("dialog .language-menu").selectOption(code)
+    assert.equal(await page.getByLabel(field).inputValue(),label)
+  }
+  assert.equal(control.commands.length,priorCalls)
   await click("Create knowledge base")
   await shown("Empty library. Import a file before publishing.")
   if (live) {
@@ -582,6 +594,13 @@ try {
   await click("Vector & answers")
   const question = page.getByLabel("Question or search terms")
   await question.fill("irrigation")
+  stage="localized passage search"
+  for(const [code,field,width] of [["zh-CN","问题或检索词",360],["ja","質問または検索語",768],["en","Question or search terms",1360]]){
+    await page.setViewportSize({width,height:820})
+    await page.locator("aside .language-menu").selectOption(code)
+    assert.equal(await page.getByLabel(field).inputValue(),"irrigation")
+    await layout()
+  }
   if(live){
     stage="exact saved passage and page"
     await click("Search saved index")
@@ -600,6 +619,11 @@ try {
   await see(page.getByText(/Page 2 · Fusion/).first())
   await page.setViewportSize({ width: 360, height: 850 })
   await layout()
+  const originalQuotes=await page.locator(".claim p").allTextContents()
+  await page.locator("aside .language-menu").selectOption("ja")
+  await see(button("引用を開く 1"))
+  assert.deepEqual(await page.locator(".claim p").allTextContents(),originalQuotes)
+  await page.locator("aside .language-menu").selectOption("en")
   await click("Open citation 1")
   await see(page.locator("article mark"))
   assert.match(await page.locator("article mark").innerText(), /irrigation/i)

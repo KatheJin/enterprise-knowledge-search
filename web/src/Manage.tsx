@@ -1,3 +1,4 @@
+import { tr, LanguageMenu, statusText } from "./locale"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { FileUp, FolderPlus, LockKeyhole, X } from "lucide-react"
@@ -86,14 +87,14 @@ function Panel({
         setKey(undefined)
         setError(
           key
-            ? "Access or version changed. Close and refresh the library."
-            : "Check your operator key.",
+            ? tr("Access or version changed. Close and refresh the library.")
+            : tr("Check your operator key."),
         )
       } else if (e instanceof Failure && e.status === 422)
-        setError("The file list changed. Refresh files to start over.")
+        setError(tr("The file list changed. Refresh files to start over."))
       else if (e instanceof Error && e.message === "stopped")
-        setError("Resource reserve reached. Resume from the local operator console.")
-      else setError(message(e) + " Check the library before retrying.")
+        setError(tr("Resource reserve reached. Resume from the local operator console."))
+      else setError(message(e) + " " + tr("Check the library before retrying."))
     } finally {
       pending.current = false
       setBusy("")
@@ -112,13 +113,14 @@ function Panel({
       <div className="row">
         <span className="label">
           <LockKeyhole />
-          Local operator
+          {tr("Local operator")}
         </span>
-        <button aria-label="Close tools" disabled={!!busy} onClick={() => close(id)}>
+        <LanguageMenu />
+        <button aria-label={tr("Close tools")} disabled={!!busy} onClick={() => close(id)}>
           <X />
         </button>
       </div>
-      <h2 id="tools-heading">Manage knowledge bases</h2>
+      <h2 id="tools-heading">{tr("Manage knowledge bases")}</h2>
       {!key ? (
         <form
           onSubmit={(e) => {
@@ -126,7 +128,7 @@ function Panel({
             const input = e.currentTarget.elements.namedItem("operator") as HTMLInputElement
             const raw = encoder.encode(input.value.trim())
             input.value = ""
-            void run("Verifying", async () => {
+            void run(tr("Verifying"), async () => {
               const next = await crypto.subtle.importKey(
                 "raw",
                 raw,
@@ -146,20 +148,24 @@ function Panel({
             })
           }}
         >
-          <p>Use your separate operator key to sign changes. Closing this panel locks the tools.</p>
+          <p>
+            {tr(
+              "Use your separate operator key to sign changes. Closing this panel locks the tools.",
+            )}
+          </p>
           <label>
-            Operator key
+            {tr("Operator key")}
             <input name="operator" type="password" autoComplete="off" maxLength={64} required />
           </label>
           <button className="primary" disabled={!!busy}>
-            Unlock tools
+            {tr("Unlock tools")}
           </button>
         </form>
       ) : (
         <>
           <fieldset disabled={!!busy}>
             <label>
-              Destination
+              {tr("Destination")}
               <select
                 value={id}
                 onChange={(e) => {
@@ -169,7 +175,7 @@ function Panel({
                   setId(e.target.value)
                 }}
               >
-                <option value="">Create a knowledge base</option>
+                <option value="">{tr("Create a knowledge base")}</option>
                 {bases.map((c) => (
                   <option value={c.id} key={c.id}>
                     {c.name}
@@ -181,7 +187,7 @@ function Panel({
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
-                  void run("Creating", async () => {
+                  void run(tr("Creating"), async () => {
                     const next = await command(
                       session,
                       key,
@@ -197,7 +203,7 @@ function Panel({
                 }}
               >
                 <label>
-                  Knowledge base name
+                  {tr("Knowledge base name")}
                   <input
                     required
                     maxLength={120}
@@ -207,12 +213,12 @@ function Panel({
                 </label>
                 <button className="primary" disabled={!name.trim()}>
                   <FolderPlus />
-                  Create knowledge base
+                  {tr("Create knowledge base")}
                 </button>
               </form>
             ) : null}
           </fieldset>
-          {created && <p className="good">Knowledge base created.</p>}
+          {created && <p className="good">{tr("Knowledge base created.")}</p>}
           {id && (
             <Files
               key={id}
@@ -228,8 +234,8 @@ function Panel({
           )}
         </>
       )}
-      {busy && (!key || !id) && <p role="status">{busy}…</p>}
-      {error && <p role="alert">{error}</p>}
+      {busy && (!key || !id) && <p role="status">{statusText(busy)}…</p>}
+      {error && <p role="alert">{statusText(error)}</p>}
     </dialog>
   )
 }
@@ -250,15 +256,15 @@ export function Manage(props: Props) {
         className="manage-button"
         ref={toggle}
         disabled={props.disabled}
-        aria-label="Manage files"
-        title="Manage files"
+        aria-label={tr("Manage files")}
+        title={tr("Manage files")}
         onClick={() => {
           props.onOpen()
           setOpen(true)
         }}
       >
         <FileUp />
-        Manage files
+        {tr("Manage files")}
       </button>
       {open &&
         createPortal(

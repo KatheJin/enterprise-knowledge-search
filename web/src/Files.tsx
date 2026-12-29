@@ -1,3 +1,4 @@
+import { tr, statusText } from "./locale"
 import { useEffect, useRef, useState } from "react"
 import { CheckCircle2, FileUp, Layers, RefreshCw, Trash2 } from "lucide-react"
 import { Failure, request, type Corpus, type Session } from "./api"
@@ -50,22 +51,22 @@ async function encode(file: File) {
 }
 function outcome(row: Row) {
   const r = row.result
-  if (!r) return row.before ? "Update v" + row.before.revision : "Queued"
+  if (!r) return row.before ? tr("Update v") + row.before.revision : tr("Queued")
   if (r.status === "failed")
     return r.error === "stale_version"
-      ? "Version changed · reselect"
+      ? tr("Version changed · reselect")
       : r.error === "ocr_unavailable"
-        ? "No text · OCR unavailable"
-        : (r.error ?? "Failed").replaceAll("_", " ")
-  if (r.status === "unknown") return "Unknown · check files"
+        ? tr("No text · OCR unavailable")
+        : tr("Failed")
+  if (r.status === "unknown") return tr("Unknown · check files")
   const kind =
     r.status === "restored"
-      ? "Reattached"
+      ? tr("Reattached")
       : r.status === "unchanged"
-        ? "Unchanged"
+        ? tr("Unchanged")
         : row.before
-          ? "Updated"
-          : "Imported"
+          ? tr("Updated")
+          : tr("Imported")
   return kind + " · v" + r.revision
 }
 
@@ -110,7 +111,7 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
   }
   useEffect(() => {
     alive.current = true
-    void run("Checking files", async () => {
+    void run(tr("Checking files"), async () => {
       await refresh()
     })
     return () => {
@@ -131,21 +132,29 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
       )
     ) {
       setWarning(
-        "Choose up to 32 nonempty files, 4 MiB each and 32 MiB total. Names may contain up to 160 characters.",
+        tr(
+          "Choose up to 32 nonempty files, 4 MiB each and 32 MiB total. Names may contain up to 160 characters.",
+        ),
       )
       return
     }
     try {
-      const review = await request<{ guard: string; items: (Version | null)[] }>(endpoint(id) + "/review", session.token, {
-        names: files.map((f) => f.name),
-      })
+      const review = await request<{ guard: string; items: (Version | null)[] }>(
+        endpoint(id) + "/review",
+        session.token,
+        {
+          names: files.map((f) => f.name),
+        },
+      )
       check()
       if (!review.guard || review.items.length !== files.length) throw new Failure(500)
       setRows(files.map((file, i) => ({ file, before: review.items[i], guard: review.guard })))
     } catch (e) {
       if (e instanceof Failure && e.status === 422)
         setWarning(
-          "Choose distinct, valid filenames. Case and Unicode equivalents can refer to the same file.",
+          tr(
+            "Choose distinct, valid filenames. Case and Unicode equivalents can refer to the same file.",
+          ),
         )
       else throw e
     }
@@ -163,7 +172,7 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
       for (const row of batch) {
         if (cancelled.current) break
         check()
-        setPhase("Importing " + row.file.name)
+        setPhase(tr("Importing") + " " + row.file.name)
         const data = await encode(row.file)
         if (cancelled.current) break
         check()
@@ -189,7 +198,9 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
       }
       if (cancelled.current)
         setNotice(
-          "Stopped the queue. Any file already sent may have committed. Review the results below.",
+          tr(
+            "Stopped the queue. Any file already sent may have committed. Review the results below.",
+          ),
         )
     } finally {
       setPhase("")
@@ -198,27 +209,31 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
   }
   async function publish(method: Operation, reviewed = info) {
     check()
-    setPhase("Building and publishing " + method)
+    setPhase(tr("Building and publishing") + " " + method)
     const record = (value: string) => setLast((prev) => ({ ...prev, [method]: value }))
-    record("In progress")
+    record(tr("In progress"))
     let result: Result
     let status: Corpus | undefined
     try {
       if (!reviewed || reviewed.id !== id) throw new Failure(409)
-      result = await send(method === "FTS" ? { action: "publish" } : {
-        action: "publish_bm25",
-        fts_epoch: reviewed.epoch,
-        bm_epoch: reviewed.bm_epoch,
-      })
+      result = await send(
+        method === "FTS"
+          ? { action: "publish" }
+          : {
+              action: "publish_bm25",
+              fts_epoch: reviewed.epoch,
+              bm_epoch: reviewed.bm_epoch,
+            },
+      )
       if (result.status === "failed") {
-        record("Build rejected")
+        record(tr("Build rejected"))
         return
       }
       if (result.status !== "published" || !result.epoch || !result.documents)
         throw new Failure(500)
       record("Published · " + result.documents + " indexed · epoch " + result.epoch)
     } catch (e) {
-      record("Outcome unknown · refresh before retrying")
+      record(tr("Outcome unknown · refresh before retrying"))
       throw e
     } finally {
       setPhase("")
@@ -226,18 +241,23 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
     }
     if (method === "FTS" && status) {
       check()
-      if (status.id === id && status.epoch === result.epoch &&
-          status.bm_epoch === reviewed?.bm_epoch && status.can_build_bm25) return status
+      if (
+        status.id === id &&
+        status.epoch === result.epoch &&
+        status.bm_epoch === reviewed?.bm_epoch &&
+        status.can_build_bm25
+      )
+        return status
     }
   }
   async function both() {
-    setLast({ BM25: "Waiting for FTS" })
+    setLast({ BM25: tr("Waiting for FTS") })
     let ready: Corpus | undefined
     try {
       ready = await publish("FTS")
     } finally {
       if (!ready)
-        setLast((prev) => ({ ...prev, BM25: "Skipped · verify the current FTS snapshot" }))
+        setLast((prev) => ({ ...prev, BM25: tr("Skipped · verify the current FTS snapshot") }))
     }
     if (ready) await publish("BM25", ready)
   }
@@ -253,26 +273,26 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
         confirm: "unlink",
       })
       if (result.status !== "removed") throw new Failure(500)
-      setNotice("Link removed. Originals and history were retained.")
+      setNotice(tr("Link removed. Originals and history were retained."))
       setRows([])
     } catch (e) {
-      setNotice("Removal not confirmed. Check the latest file list before trying again.")
+      setNotice(tr("Removal not confirmed. Check the latest file list before trying again."))
       throw e
     } finally {
       if (alive.current) await refresh()
     }
   }
   const advice = !info
-    ? "Refresh to check availability."
+    ? tr("Refresh to check availability.")
     : !info.documents
-      ? "Empty library. Import a file before publishing."
+      ? tr("Empty library. Import a file before publishing.")
       : !info.fresh
-        ? "Publish FTS to capture all current versions before building BM25."
+        ? tr("Publish FTS to capture all current versions before building BM25.")
         : !info.can_build_bm25
-          ? "This snapshot exceeds the BM25 document budget."
+          ? tr("This snapshot exceeds the BM25 document budget.")
           : info.bm_state !== "ready"
-            ? "FTS is ready. Publish BM25 to enable the second search method."
-            : "Both methods are available. Return to search to compare results."
+            ? tr("FTS is ready. Publish BM25 to enable the second search method.")
+            : tr("Both methods are available. Return to search to compare results.")
   const published = Object.values(last).some((s) => s.startsWith("Published"))
   return (
     <>
@@ -280,9 +300,9 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
         {(["FTS", "BM25"] as const).map((method) => {
           const full = method === "FTS"
           const state = !info
-            ? "Refresh needed"
+            ? tr("Refresh needed")
             : !info.documents
-              ? "Empty"
+              ? tr("Empty")
               : full
                 ? info.state
                 : info.bm_state
@@ -290,26 +310,41 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
             <section key={method}>
               <div>
                 <b>{method}</b>
-                <strong className={state === "ready" ? "good" : ""}>{state}</strong>
+                <strong className={state === "ready" ? "good" : ""}>{statusText(state)}</strong>
               </div>
               <small>
                 {!info
-                  ? "Checking availability"
+                  ? tr("Checking availability")
                   : full
-                    ? info.covered + " of " + info.documents + " searchable · epoch " + info.epoch
-                    : "Independent index · epoch " + info.bm_epoch}
+                    ? info.covered +
+                      " " +
+                      tr("of") +
+                      " " +
+                      info.documents +
+                      " " +
+                      tr("searchable · epoch") +
+                      " " +
+                      info.epoch
+                    : tr("Independent index · epoch") + " " + info.bm_epoch}
               </small>
-              {last[method] && <p>Last action · {last[method]}</p>}
+              {last[method] && (
+                <p>
+                  {tr("Last action ·")}{" "}
+                  {statusText(last[method]!)
+                    .replace("Published ·", tr("Published ·"))
+                    .replace("indexed · epoch", tr("indexed · epoch"))}
+                </p>
+              )}
               <button
                 disabled={!!busy || !info?.documents || (!full && !info.can_build_bm25)}
                 onClick={() =>
-                  run("Publishing", async () => {
+                  run(tr("Publishing"), async () => {
                     await publish(method)
                   })
                 }
               >
                 <Layers />
-                Publish {method}
+                {tr("Publish")} {method}
               </button>
             </section>
           )
@@ -320,71 +355,82 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
         <button
           className="primary"
           disabled={!!busy || !info?.documents}
-          onClick={() => run("Publishing", both)}
+          onClick={() => run(tr("Publishing"), both)}
         >
-          Publish FTS then BM25
+          {tr("Publish FTS then BM25")}
         </button>
         <button disabled={!!busy} onClick={close}>
-          {published ? "Search knowledge base" : "Back to library"}
+          {published ? tr("Search knowledge base") : tr("Back to library")}
         </button>
       </div>
       {busy && (
         <p role="status" className="working">
-          {phase || busy}…
+          {phase || statusText(busy)}…
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
-      {warning && <p role="alert">{warning}</p>}
-      {info && <SavedPanel id={id} library={info.name} session={session}
-        revision={info.epoch+"/"+info.bm_epoch} busy={busy} run={run} send={send} />}
-      <h3>Import files</h3>
+      {notice && <p role="status">{statusText(notice)}</p>}
+      {warning && <p role="alert">{statusText(warning)}</p>}
+      {info && (
+        <SavedPanel
+          id={id}
+          library={info.name}
+          session={session}
+          revision={info.epoch + "/" + info.bm_epoch}
+          busy={busy}
+          run={run}
+          send={send}
+        />
+      )}
+      <h3>{tr("Import files")}</h3>
       <div className="picker">
         <input
           type="file"
           multiple
           disabled={!!busy}
-          aria-label="Choose files"
+          aria-label={tr("Choose files")}
           accept=".txt,.md,.markdown,.html,.htm,.docx,.pdf,.csv,.xlsx"
           onChange={(e) => {
             const files = Array.from(e.target.files ?? [])
             e.target.value = ""
-            void run("Checking current versions", () => choose(files))
+            void run(tr("Checking current versions"), () => choose(files))
           }}
         />
         <FileUp />
-        <b>Choose files</b>
-        <small>PDF, DOCX, Markdown, HTML, TXT, CSV or XLSX</small>
-        <small>32 files · 4 MiB each · 32 MiB total</small>
+        <b>{tr("Choose files")}</b>
+        <small>{tr("PDF, DOCX, Markdown, HTML, TXT, CSV or XLSX")}</small>
+        <small>{tr("32 files · 4 MiB each · 32 MiB total")}</small>
       </div>
-      <p>Matching names update root files. Files from subfolders keep their own identity.</p>
+      <p>
+        {tr("Matching names update root files. Files from subfolders keep their own identity.")}
+      </p>
       {!!rows.length && (
         <>
           <div className="desk-actions">
             <b>
-              {rows.length} selected · {rows.length - pending.length} processed
+              {rows.length} {tr("selected ·")} {rows.length - pending.length} {tr("processed")}
             </b>
-            {busy === "Importing" ? (
+            {statusText(busy) === tr("Importing") ? (
               <button
                 onClick={() => {
                   cancelled.current = true
-                  setNotice("Stopping after the current request…")
+                  setNotice(tr("Stopping after the current request…"))
                 }}
               >
-                Cancel queue
+                {tr("Cancel queue")}
               </button>
             ) : (
               !!pending.length && (
                 <button
                   className="primary"
                   disabled={!!busy}
-                  onClick={() => run("Importing", () => upload(pending))}
+                  onClick={() => run(tr("Importing"), () => upload(pending))}
                 >
-                  Import {pending.length} {pending.length === 1 ? "file" : "files"}
+                  {tr("Import")} {pending.length} {pending.length === 1 ? tr("file") : tr("files")}
                 </button>
               )
             )}
           </div>
-          <ul aria-label="Import results">
+          <ul aria-label={tr("Import results")}>
             {[...rows]
               .sort((a, b) => Number(bad.includes(b)) - Number(bad.includes(a)))
               .map((r) => (
@@ -401,43 +447,49 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
                   {bad.includes(r) && r.result?.error !== "stale_version" && (
                     <button
                       disabled={!!busy}
-                      aria-label={"Retry " + r.file.name}
-                      onClick={() => run("Importing", () => upload([r]))}
+                      aria-label={tr("Retry {name}", { name: r.file.name })}
+                      onClick={() => run(tr("Importing"), () => upload([r]))}
                     >
-                      Retry
+                      {tr("Retry")}
                     </button>
                   )}
                 </li>
               ))}
           </ul>
           <p role="status">
-            {accepted} accepted · {bad.length} failed
+            {accepted} {tr("accepted ·")} {bad.length} {tr("failed")}
             {unknown.length > 0 && " · " + unknown.length + " unknown"}
           </p>
           {!!bad.length && (
             <p>
-              Retry uses the selected bytes. Choose the corrected file again after editing it or if
-              its version changed.
+              {tr(
+                "Retry uses the selected bytes. Choose the corrected file again after editing it or if its version changed.",
+              )}
             </p>
           )}
           {!!unknown.length && (
-            <p>Check the file list before selecting these files again. No automatic retry.</p>
+            <p>
+              {tr("Check the file list before selecting these files again. No automatic retry.")}
+            </p>
           )}
         </>
       )}
-      <h3>Current files{info ? " · " + info.documents : ""}</h3>
+      <h3>
+        {tr("Current files")}
+        {info ? " · " + info.documents : ""}
+      </h3>
       <form
         className="filter"
         onSubmit={(e) => {
           e.preventDefault()
-          void run("Refreshing", async () => {
+          void run(tr("Refreshing"), async () => {
             await refresh()
           })
         }}
       >
         <input
-          aria-label="Filter by filename"
-          placeholder="Filter by filename"
+          aria-label={tr("Filter by filename")}
+          placeholder={tr("Filter by filename")}
           maxLength={160}
           value={filter}
           disabled={!!busy}
@@ -449,83 +501,116 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
         />
         <button disabled={!!busy}>
           <RefreshCw />
-          Refresh files
+          {tr("Refresh files")}
         </button>
       </form>
-      {list && !list.items.length && <p>{filter ? "No matching files." : "No current files."}</p>}
-      {history && list && <History key={history.document_id} item={history} id={id} session={session} run={run}
-        busy={busy} send={send} close={()=>{ setHistory(undefined); historyTrigger.current?.focus() }}
-        updated={async saved=>{
-          setNotice(saved ? "File restored. Review each index and publish separately." : "Restore rejected. Refresh the current version.")
-          await refresh()
-        }} />}
+      {list && !list.items.length && (
+        <p>{filter ? tr("No matching files.") : tr("No current files.")}</p>
+      )}
+      {history && list && (
+        <History
+          key={history.document_id}
+          item={history}
+          id={id}
+          session={session}
+          run={run}
+          busy={busy}
+          send={send}
+          close={() => {
+            setHistory(undefined)
+            historyTrigger.current?.focus()
+          }}
+          updated={async (saved) => {
+            setNotice(
+              saved
+                ? tr("File restored. Review each index and publish separately.")
+                : tr("Restore rejected. Refresh the current version."),
+            )
+            await refresh()
+          }}
+        />
+      )}
       {list && (
         <div className="inventory">
           {list.items.map((item) => (
             <div className="file-entry" key={item.document_id}>
               <div>
                 <b>{item.name}</b> · v{item.revision}
-                {!item.at_root && " · Subfolder"}
+                {!item.at_root && tr(" · Subfolder")}
                 <small>
-                  {item.fts ? "FTS covered" : "FTS pending"} ·{" "}
-                  {item.bm25 ? "BM25 covered" : "BM25 unavailable"}
+                  {item.fts ? tr("FTS covered") : tr("FTS pending")} ·{" "}
+                  {item.bm25 ? tr("BM25 covered") : tr("BM25 unavailable")}
                 </small>
-                <button disabled={!!busy} aria-label={"History "+item.name}
-                  onClick={event=>{ historyTrigger.current=event.currentTarget; setHistory(item); setConfirm(undefined) }}>History</button>
+                <button
+                  disabled={!!busy}
+                  aria-label={tr("History {name}", { name: item.name })}
+                  onClick={(event) => {
+                    historyTrigger.current = event.currentTarget
+                    setHistory(item)
+                    setConfirm(undefined)
+                  }}
+                >
+                  {tr("History")}
+                </button>
               </div>
               {confirm === item ? (
                 <div className="confirm">
                   <p>
-                    Remove only this link from {info?.name}? The original and history stay stored.
+                    {tr("Remove only this link from")} {info?.name}
+                    {tr("? The original and history stay stored.")}
                   </p>
                   <button disabled={!!busy} onClick={() => setConfirm(undefined)}>
-                    Keep file
+                    {tr("Keep file")}
                   </button>
                   <button
                     className="bad"
                     disabled={!!busy}
-                    onClick={() => run("Removing", () => remove(item))}
+                    onClick={() => run(tr("Removing"), () => remove(item))}
                   >
-                    Confirm removal
+                    {tr("Confirm removal")}
                   </button>
                 </div>
               ) : (
                 <button
                   disabled={!!busy || !item.at_root}
-                  aria-label={"Remove " + item.name}
+                  aria-label={tr("Remove {name}", { name: item.name })}
                   onClick={() => setConfirm(item)}
                 >
                   <Trash2 />
-                  Remove
+                  {tr("Remove")}
                 </button>
               )}
             </div>
           ))}
           {list.items.some((item) => !item.at_root) && (
-            <p>Subfolder names may be ambiguous. Manage them using their original relative keys.</p>
+            <p>
+              {tr(
+                "Subfolder names may be ambiguous. Manage them using their original relative keys.",
+              )}
+            </p>
           )}
           {(list.cursor || pages.length > 1) && (
             <div className="pagination">
               <button
                 disabled={!!busy || pages.length < 2}
                 onClick={() =>
-                  run("Loading files", async () => {
+                  run(tr("Loading files"), async () => {
                     await refresh(pages.slice(0, -1))
                   })
                 }
               >
-                Previous files
+                {tr("Previous files")}
               </button>
-              Page {pages.length}
+              {tr("Page")} {pages.length}
               <button
                 disabled={!!busy || !list.cursor}
                 onClick={() =>
-                  run("Loading files", async () => {
+                  run(tr("Loading files"), async () => {
                     await refresh([...pages, list.cursor])
                   })
                 }
               >
-                Next files
+                {tr("Next files")}
               </button>
             </div>
           )}

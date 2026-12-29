@@ -1,3 +1,4 @@
+import { tr } from "./locale"
 export type Corpus = {
   id: string
   name: string
@@ -68,16 +69,19 @@ export async function download(doc: Detail, corpus: string, token: string, activ
 }
 
 export class Failure extends Error {
-  constructor(public status: number, public reason = "") {
+  constructor(
+    public status: number,
+    public reason = "",
+  ) {
     super(
       (
         {
-          401: "Sign in again with your local access key.",
-          403: "Access is unavailable. Refresh your library to check permissions.",
-          422: "The request or page is no longer valid. Start a new search.",
-          429: "The service is busy. Wait a moment and try again.",
+          401: tr("Sign in again with your local access key."),
+          403: tr("Access is unavailable. Refresh your library to check permissions."),
+          422: tr("The request or page is no longer valid. Start a new search."),
+          429: tr("The service is busy. Wait a moment and try again."),
         } as Record<number, string>
-      )[status] ?? "The local service is unavailable. Try again.",
+      )[status] ?? tr("The local service is unavailable. Try again."),
     )
   }
 }

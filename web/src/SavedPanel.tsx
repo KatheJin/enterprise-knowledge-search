@@ -1,3 +1,4 @@
+import { tr, statusText } from "./locale"
 import { useEffect, useRef, useState } from "react"
 import { Database, RefreshCw } from "lucide-react"
 import { Failure, request } from "./api"
@@ -35,7 +36,7 @@ type Index = {
   last: string | null
   touched: string | null
 }
-const short = (id: string | null) => id?.slice(0, 8) ?? "none"
+const short = (id: string | null) => id?.slice(0, 8) ?? tr("none")
 
 export function SavedPanel({
   id,
@@ -66,9 +67,14 @@ export function SavedPanel({
       signal,
     )
     if (signal.aborted || ticket !== seq.current) throw new Error("Closed")
-    if (result.enabled && (!Number.isSafeInteger(result.current_count) ||
-        !Number.isSafeInteger(result.coverage) || result.coverage < 0 ||
-        result.coverage > result.current_count)) throw new Error("Invalid coverage")
+    if (
+      result.enabled &&
+      (!Number.isSafeInteger(result.current_count) ||
+        !Number.isSafeInteger(result.coverage) ||
+        result.coverage < 0 ||
+        result.coverage > result.current_count)
+    )
+      throw new Error("Invalid coverage")
     setData(result)
     setReview(undefined)
     return result
@@ -83,7 +89,7 @@ export function SavedPanel({
     void read().catch(() => {
       if (!controller.signal.aborted && ticket === seq.current) {
         setData(undefined)
-        setWarning("Saved index status unavailable.")
+        setWarning(tr("Saved index status unavailable."))
       }
     })
     return () => controller.abort()
@@ -98,7 +104,7 @@ export function SavedPanel({
     setStopping(false)
     setBuilding(continuous)
     const controller = active.current
-    void run(first ? "Updating saved passages" : "Checking saved passages", async () => {
+    void run(first ? tr("Updating saved passages") : tr("Checking saved passages"), async () => {
       try {
         let next = first
         if (!next) {
@@ -111,7 +117,9 @@ export function SavedPanel({
           if (controller.signal.aborted) return
           const refreshed = await read()
           if (reply.status !== "recorded") {
-            setWarning("Request rejected. Check the current version and limits before continuing.")
+            setWarning(
+              tr("Request rejected. Check the current version and limits before continuing."),
+            )
             return
           }
           if (!continuous || refreshed.state !== "building") return
@@ -126,7 +134,7 @@ export function SavedPanel({
             refreshed.processed <= previous ||
             refreshed.processed > refreshed.total
           ) {
-            setWarning("Index changed. Review progress before continuing.")
+            setWarning(tr("Index changed. Review progress before continuing."))
             return
           }
           previous = refreshed.processed
@@ -140,7 +148,7 @@ export function SavedPanel({
         if (controller.signal.aborted) return
         setData(undefined)
         if (!(e instanceof Failure && [401, 403].includes(e.status)))
-          setWarning("Outcome unknown. Refresh index before retrying.")
+          setWarning(tr("Outcome unknown. Refresh index before retrying."))
         throw e
       }
     }).finally(() => {
@@ -171,74 +179,109 @@ export function SavedPanel({
     else execute(command, continuous)
   }
   return (
-    <section className="saved-panel" aria-label="Saved passages">
+    <section className="saved-panel" aria-label={tr("Saved passages")}>
       <div className="row">
         <strong>
-          <Database size={16} /> Saved passages
+          <Database size={16} /> {tr("Saved passages")}
         </strong>
         <button disabled={!!busy} onClick={() => execute()}>
           <RefreshCw />
-          Refresh index
+          {tr("Refresh index")}
         </button>
       </div>
       {data?.enabled && (
         <>
-          <div className="task-view" aria-label="Task center" role="region">
-            <h3>Index task · {library}</h3>
-            <p>Browser control · signed batches of up to 8 files. Close to stop requesting work.</p>
+          <div className="task-view" aria-label={tr("Task center")} role="region">
+            <h3>
+              {tr("Index task ·")} {library}
+            </h3>
+            <p>
+              {tr(
+                "Browser control · signed batches of up to 8 files. Close to stop requesting work.",
+              )}
+            </p>
             <details>
-              <summary>Operator handoff</summary>
-              <p>Pause after a batch. Open this library with operator access and refresh the index to resume the same build. Unattended delegation is off.</p>
+              <summary>{tr("Operator handoff")}</summary>
+              <p>
+                {tr(
+                  "Pause after a batch. Open this library with operator access and refresh the index to resume the same build. Unattended delegation is off.",
+                )}
+              </p>
             </details>
             <p role="status">
-              {data.outdated ? "Cancel the outdated build before starting another." :
-                !job ? data.current_count ? "Create a candidate to index current versions." : "Import files to start." :
-                data.state === "ready" ? "Ready for review. Publication requires confirmation." :
-                data.state === "working" && !data.expired ? "Wait for the current batch, then refresh." :
-                "Resume from the committed prefix or build one batch."}
+              {data.outdated
+                ? tr("Cancel the outdated build before starting another.")
+                : !job
+                  ? data.current_count
+                    ? tr("Create a candidate to index current versions.")
+                    : tr("Import files to start.")
+                  : data.state === "ready"
+                    ? tr("Ready for review. Publication requires confirmation.")
+                    : data.state === "working" && !data.expired
+                      ? tr("Wait for the current batch, then refresh.")
+                      : tr("Resume from the committed prefix or build one batch.")}
             </p>
           </div>
           <p>
-            Epoch {data.epoch} · {data.active ? "Serving " + short(data.active) : "Unpublished"} ·{" "}
-            {data.coverage} of {data.current_count} files covered
+            {tr("Epoch")} {data.epoch} ·{" "}
+            {data.active ? tr("Serving") + " " + short(data.active) : tr("Unpublished")} ·{" "}
+            {data.coverage} {tr("of")} {data.current_count} {tr("files covered")}
           </p>
-          <small>{data.published} files in the published snapshot</small>
+          <small>
+            {data.published} {tr("files in the published snapshot")}
+          </small>
           {data.stale && (
-            <p className="coverage">Index stale. Search includes only current, covered files.</p>
+            <p className="coverage">
+              {tr("Index stale. Search includes only current, covered files.")}
+            </p>
           )}
           {job && (
             <div aria-live="polite">
               <b>
-                Build {short(job)} · {data.expired ? "lease expired" : data.state}
+                {tr("Build")} {short(job)} ·{" "}
+                {data.expired ? tr("lease expired") : statusText(data.state)}
               </b>
-              <progress max={data.total} value={data.processed} aria-label="Committed files" />
+              <progress
+                max={data.total}
+                value={data.processed}
+                aria-label={tr("Committed files")}
+              />
               <small>
-                {data.processed} of {data.total} complete · {data.total - data.processed} remaining
-                · {data.chunks} passages · {data.reused} reused
+                {data.processed} {tr("of")} {data.total} {tr("complete ·")}{" "}
+                {data.total - data.processed} {tr("remaining ·")} {data.chunks} {tr("passages ·")}{" "}
+                {data.reused} {tr("reused")}
               </small>
-              {data.state === "paused" && <p>Paused by operator. The committed batch is safe.</p>}
-              {data.state === "failed" && <p>Batch failed. Review input limits before resuming.</p>}
-              {data.expired && <p>Worker interrupted. Resume from the verified checkpoint.</p>}
-              {data.outdated && <p>Source changed. Cancel this build and create a fresh index.</p>}
+              {data.state === "paused" && (
+                <p>{tr("Paused by operator. The committed batch is safe.")}</p>
+              )}
+              {data.state === "failed" && (
+                <p>{tr("Batch failed. Review input limits before resuming.")}</p>
+              )}
+              {data.expired && (
+                <p>{tr("Worker interrupted. Resume from the verified checkpoint.")}</p>
+              )}
+              {data.outdated && (
+                <p>{tr("Source changed. Cancel this build and create a fresh index.")}</p>
+              )}
             </div>
           )}
           <div className="saved-actions">
             {!job && (
               <button disabled={!!busy || !data.current_count} onClick={() => perform("create")}>
-                Create saved index
+                {tr("Create saved index")}
               </button>
             )}
             {job && canAdvance && (
               <>
                 <button disabled={!!busy} onClick={() => perform("advance")}>
-                  Build one batch
+                  {tr("Build one batch")}
                 </button>
                 <button
                   className="primary"
                   disabled={!!busy}
                   onClick={() => perform("advance", true)}
                 >
-                  Resume build
+                  {tr("Resume build")}
                 </button>
               </>
             )}
@@ -250,30 +293,30 @@ export function SavedPanel({
                   setStopping(true)
                 }}
               >
-                {stopping ? "Pausing…" : "Pause after batch"}
+                {stopping ? tr("Pausing…") : tr("Pause after batch")}
               </button>
             ) : (
               job &&
               !data.outdated &&
               ["queued", "building", "working"].includes(data.state) && (
                 <button disabled={!!busy} onClick={() => perform("pause")}>
-                  Pause build
+                  {tr("Pause build")}
                 </button>
               )
             )}
             {job && data.state === "ready" && !data.outdated && (
               <button className="primary" disabled={!!busy} onClick={() => perform("publish")}>
-                Publish saved index
+                {tr("Publish saved index")}
               </button>
             )}
             {job && (
               <button disabled={!!busy} onClick={() => perform("cancel")}>
-                Cancel build
+                {tr("Cancel build")}
               </button>
             )}
             {!job && data.previous && (
               <button disabled={!!busy} onClick={() => perform("rollback")}>
-                Roll back index
+                {tr("Roll back index")}
               </button>
             )}
           </div>
@@ -281,31 +324,32 @@ export function SavedPanel({
             <div className="saved-review">
               <p>
                 {review.operation === "cancel"
-                  ? "Stop this build and keep the current index?"
-                  : "Switch the serving version? Only current files will be visible."}
+                  ? tr("Stop this build and keep the current index?")
+                  : tr("Switch the serving version? Only current files will be visible.")}
               </p>
               <small>
-                Target {review.target} · expected epoch {review.epoch}
+                {tr("Target")} {review.target} {tr("· expected epoch")} {review.epoch}
               </small>
               <div className="saved-actions">
                 <button disabled={!!busy} onClick={() => setReview(undefined)}>
-                  Keep current state
+                  {tr("Keep current state")}
                 </button>
                 <button disabled={!!busy} onClick={() => execute(review)}>
-                  Confirm {review.operation}
+                  {tr("Confirm")} {statusText(review.operation)}
                 </button>
               </div>
             </div>
           )}
           {data.last && (
             <small>
-              Last operation · {data.last}{" "}
-              {data.touched && new Date(data.touched).toLocaleTimeString()}
+              {tr("Last operation ·")} {statusText(data.last)}{" "}
+              {data.touched &&
+                new Date(data.touched).toLocaleTimeString(document.documentElement.lang)}
             </small>
           )}
         </>
       )}
-      {warning && <p role="alert">{warning}</p>}
+      {warning && <p role="alert">{statusText(warning)}</p>}
     </section>
   )
 }

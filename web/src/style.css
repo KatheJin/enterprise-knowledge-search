@@ -1197,3 +1197,13 @@ nav button span {
 .version-pair pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:22rem; overflow:auto; font:inherit; line-height:1.65; }
 .version-pair mark { background:#fff1ad; }
 .version-pair section:first-child mark { background:#ffddd6; }
+
+.language-menu { max-width: 100%; padding: 6px 26px 6px 9px; min-height: 34px; color: var(--ink); background: white; border: 1px solid var(--edge); border-radius: 7px; }
+aside > .language-menu, .welcome .language-menu { margin:10px 0; }
+.manage .row:has(.language-menu) { flex-wrap:wrap; }
+.manage .language-menu { margin-left:auto; }
+@media (max-width: 720px) {
+  aside > .language-menu { max-width: 7rem; padding-right:4px; }
+  .task-view, .history { padding: 9px; }
+  .file-entry, .history .row { flex-wrap:wrap; }
+}
