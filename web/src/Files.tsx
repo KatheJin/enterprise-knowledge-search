@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { CheckCircle2, FileUp, Layers, RefreshCw, Trash2 } from "lucide-react"
 import { Failure, request, type Corpus, type Session } from "./api"
 import { SavedPanel, type IndexCommand } from "./SavedPanel"
+import { History, type Restoration } from "./History"
 
 type Version = { version_id: string; revision: number }
 type Item = Version & {
@@ -24,6 +25,7 @@ export type Result = {
 }
 export type Action =
   | IndexCommand
+  | Restoration
   | { action: "create"; name: string }
   | { action: "unlock" }
   | { action: "upload"; name: string; data: string; expected: string | null; guard: string }
@@ -78,6 +80,8 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
   const [filter, setFilter] = useState("")
   const [pages, setPages] = useState<(string | null)[]>([null])
   const [confirm, setConfirm] = useState<Item>()
+  const [history, setHistory] = useState<Item>()
+  const historyTrigger = useRef<HTMLButtonElement>(null)
   const [warning, setWarning] = useState("")
   const cancelled = useRef(false)
   const alive = useRef(true)
@@ -87,6 +91,7 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
   }
   async function refresh(history: (string | null)[] = [null], name = filter) {
     setInfo(undefined)
+    setHistory(undefined)
     setList(undefined)
     setConfirm(undefined)
     const status = await request<Corpus>(statusPath, session.token)
@@ -448,6 +453,12 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
         </button>
       </form>
       {list && !list.items.length && <p>{filter ? "No matching files." : "No current files."}</p>}
+      {history && list && <History key={history.document_id} item={history} id={id} session={session} run={run}
+        busy={busy} send={send} close={()=>{ setHistory(undefined); historyTrigger.current?.focus() }}
+        updated={async saved=>{
+          setNotice(saved ? "File restored. Review each index and publish separately." : "Restore rejected. Refresh the current version.")
+          await refresh()
+        }} />}
       {list && (
         <div className="inventory">
           {list.items.map((item) => (
@@ -459,6 +470,8 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
                   {item.fts ? "FTS covered" : "FTS pending"} ·{" "}
                   {item.bm25 ? "BM25 covered" : "BM25 unavailable"}
                 </small>
+                <button disabled={!!busy} aria-label={"History "+item.name}
+                  onClick={event=>{ historyTrigger.current=event.currentTarget; setHistory(item); setConfirm(undefined) }}>History</button>
               </div>
               {confirm === item ? (
                 <div className="confirm">

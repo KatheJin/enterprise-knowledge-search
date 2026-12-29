@@ -21,7 +21,7 @@ import uvicorn
 from sqlalchemy import text
 
 from eks.api import create_app
-from eks.authorization import AccessDenied, AuthorizationService
+from eks.authorization import AccessDenied, AuthorizationService, bind_identity
 from eks.bridge import MAX_MESSAGE, Relay
 from eks.database import build_engine, check_ready
 from eks.local_library import private_reader
@@ -66,10 +66,25 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
     key = operator_key(folder, pair=True)
     barrier = tmp_path / "withdraw"
     withdrawn = threading.Event()
+    allow_history = tmp_path / "history"
+    granted = threading.Event()
 
     def assignments(settings):
         assert settings.database == "eks_test"
         readers = tuple(private_reader(folder, UUID(hex=p.name[3:])) for p in folder.glob("kb_*"))
+        if allow_history.exists() and not granted.is_set():
+            (reader,) = readers
+            with as_owner(reader.actor.tenant_id) as db:
+                bind_identity(db, reader.actor, reader.corpus)
+                db.execute(
+                    text("""
+                    INSERT INTO library.history_grant(tenant_id,corpus_id,principal_id,document_id,through_revision,policy,allow_restore)
+                    SELECT tenant_id,:c,:p,document_id,current_revision,library.file_guard(),true
+                    FROM eks.document WHERE current_revision=2 ON CONFLICT DO NOTHING
+                """),
+                    dict(c=reader.corpus, p=reader.actor.principal_id),
+                )
+            granted.set()
         if barrier.exists() and not withdrawn.is_set():
             assert len(readers) == 1
             with as_owner(readers[0].actor.tenant_id) as db:
@@ -123,6 +138,7 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                     replay=replay.as_uri(),
                     port=port,
                     barrier=str(barrier),
+                    history=str(allow_history),
                     password=secret,
                     operator=key.decode(),
                     files={
@@ -158,6 +174,7 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                     )
                     pytest.fail(stage[:100], pytrace=False)
                 assert withdrawn.is_set()
+                assert granted.is_set()
                 with capfd.disabled():
                     print(
                         "Live workbench browser passed with isolated test PostgreSQL including citation revocation, comparison, page navigation, six offline replays and saved index concurrent windows, publish, search, rollback and revocation"

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from eks import bm25, evidence, saved
+from eks import bm25, evidence, history, saved
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
 from eks.compare import Method, compare
@@ -108,6 +108,15 @@ class Inventory(Body):
     name: str = Field(default="", max_length=160)
     limit: StrictInt = Field(default=10, ge=1, le=50)
     cursor: str | None = Field(default=None, max_length=1024)
+
+
+class Timeline(Body):
+    document: UUID
+    expected: UUID
+    left: UUID | None = None
+    right: UUID | None = None
+    permit: UUID | None = None
+    start: StrictInt = Field(default=0, ge=0, le=2000000)
 
 
 class Review(Body):
@@ -252,6 +261,12 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
         if web.saved_enabled:
             result["saved"] = True
         return result
+
+    @routes.post("/corpora/{corpus}/history")
+    def timeline(corpus: UUID, body: Timeline, request: Request):
+        return history.view(
+            PrivateSource(library(), corpus), body, lambda: sessions.verify(request)
+        )
 
     @routes.get("/corpora/{corpus}/saved")
     def saved_state(corpus: UUID, request: Request):

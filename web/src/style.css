@@ -1188,3 +1188,12 @@ nav button span {
 .task-view h3 { margin: 0 0 6px; font-size: 1rem; }
 .task-view summary { cursor:pointer; color:#145b50; font-weight:600; }
 .task-view [role=status] { margin-bottom:0; }
+
+.history { padding:16px; margin-block:12px; border:1px solid #a5c6ba; border-radius:12px; overflow-wrap:anywhere; }
+.history h3 { min-width:0; }
+.version-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:12px; margin:12px 0; }
+.version-pair > * { min-width:0; max-width:100%; }
+.version-pair select { width:100%; }
+.version-pair pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:22rem; overflow:auto; font:inherit; line-height:1.65; }
+.version-pair mark { background:#fff1ad; }
+.version-pair section:first-child mark { background:#ffddd6; }

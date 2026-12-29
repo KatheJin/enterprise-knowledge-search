@@ -124,7 +124,10 @@ class CanonicalWriteService:
         reader: Identity | None = None,
         expected: UUID | None = None,
         review: str | None = None,
+        restore: tuple[UUID, UUID, UUID] | None = None,
     ) -> ImportResult:
+        if restore and not (reader and review and expected and original):
+            raise AccessDenied()
         try:
             with self.authorization.authorized(actor, corpus_id, "import") as session:
                 if not original:
@@ -158,6 +161,22 @@ class CanonicalWriteService:
                     )
                     if expected is not None and current != expected:
                         raise StaleFile()
+                    if restore:
+                        doc, target, permit = restore
+                        if not session.scalar(
+                            text("""
+                            SELECT library.pin_restore(:doc,:head,:target,:permit,:src,:ext,sha256(:payload))
+                        """),
+                            dict(
+                                **params,
+                                doc=doc,
+                                head=current,
+                                target=target,
+                                permit=permit,
+                                payload=item.raw_payload,
+                            ),
+                        ):
+                            raise StaleFile()
                     bind_identity(session, actor, corpus_id)
                 result = repository.save(session, item.model_copy(update={"event_key": event}))
                 if current and not expected and not result.replayed:

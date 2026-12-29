@@ -30,6 +30,7 @@ from eks.services import CorpusService, StaleFile
 from eks.settings import Settings
 from eks.startup import StartupError, inspect_app, serve
 from eks.web import WebProfile
+from tools.history_restore import restore
 from tools.ingest_resources import ReserveReached, WindowsBudget
 
 
@@ -78,6 +79,17 @@ class Remove(Command):
     confirm: Literal["unlink"]
 
 
+class Restore(Command):
+    action: Literal["restore"]
+    corpus: UUID
+    document: UUID
+    expected: UUID
+    target: UUID
+    permit: UUID
+    guard: str = Field(pattern="^[a-f0-9]{64}$")
+    confirm: UUID
+
+
 class Saved(Command):
     action: Literal["saved"]
     operation: Literal["create", "pause", "advance", "cancel", "publish", "rollback"]
@@ -91,7 +103,7 @@ class Saved(Command):
 
 Commands = TypeAdapter(
     Annotated[
-        Unlock | Create | Publish | PublishBM25 | Upload | Remove | Saved,
+        Unlock | Create | Publish | PublishBM25 | Upload | Remove | Saved | Restore,
         Field(discriminator="action"),
     ]
 )
@@ -191,6 +203,8 @@ class Operator:
             )
             return dict(status="removed")
         try:
+            if isinstance(command, Restore):
+                return restore(self.auth, reader.actor, files, command, self.guard)
             file = LocalFile(command.name, base64.b64decode(command.data, validate=True))
             return files.put(
                 self.auth,

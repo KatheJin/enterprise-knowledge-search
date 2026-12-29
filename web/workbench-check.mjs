@@ -689,6 +689,20 @@ try {
   await shown("Unchanged · v1")
   await upload([sample("Notes.txt", "A new version with a different word")])
   await shown("Updated · v2")
+  if(live) {
+    stage="history permission and cancelled restoration"
+    await click("History Notes.txt")
+    await shown("History unavailable. Check separate access and the current version.")
+    await click("Close history")
+    await writeFile(input.history,"grant")
+    await click("History Notes.txt")
+    await click("Compare versions")
+    await see(page.locator(".version-pair mark").first())
+    await click("Restore source")
+    await click("Keep file version")
+    await click("Close history")
+    assert.equal(control.commands.includes("restore"),false)
+  }
   await shown("Publish FTS to capture all current versions before building BM25.")
   assert.ok(await button("Publish BM25").isDisabled())
   await click("Publish FTS")
