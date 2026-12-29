@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from threading import Lock
 from time import monotonic
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -17,11 +18,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from eks import bm25
+from eks import bm25, evidence
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
+from eks.grounded import Busy, Changed, GroundedSearch, PrivateSource
 from eks.library import Assignment, Library
 from eks.local_library import BINDINGS, profile
+from eks.local_models import Models
+from eks.passages import DENSE, SPARSE, LimitReached, LowMemory, ModelUnavailable
 from eks.search import FTS, InvalidPage, SearchService
 from eks.search import Request as Search
 from eks.services import DocumentService
@@ -92,6 +96,29 @@ class Login(Body):
     password: str = Field(min_length=1, max_length=128)
 
 
+class Inventory(Body):
+    name: str = Field(default="", max_length=160)
+    limit: StrictInt = Field(default=10, ge=1, le=50)
+    cursor: str | None = Field(default=None, max_length=1024)
+
+
+class Review(Body):
+    names: list[str] = Field(min_length=1, max_length=32)
+
+
+class Current(Body):
+    corpus: UUID
+    version: UUID
+
+
+class PassageQuery(Body):
+    corpus: UUID
+    query: str = Field(min_length=1, max_length=512)
+    profile: Literal["tfidf-passages-v1", "local-dense-v1"] = SPARSE
+    hybrid: bool = Field(default=False, strict=True)
+    top_k: StrictInt = Field(default=5, ge=1, le=10)
+
+
 class Query(Body):
     corpus: UUID
     query: str = Field(max_length=2048)
@@ -139,6 +166,8 @@ def check_request(request: Request, port: int, managed=False):
 
 def install(app: FastAPI, settings: Settings, web: WebProfile):
     sessions = Sessions(web.proof)
+    models = Models.configured() if settings.environment == "development" else Models()
+    vectors = GroundedSearch(models)
 
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(InvalidPage)
@@ -193,6 +222,43 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
     def corpora():
         return library().list()
 
+    @routes.get("/corpora/{corpus}/passages")
+    def capabilities(corpus: UUID):
+        source = PrivateSource(library(), corpus)
+        source.stamp()
+        return dict(semantic=bool(models.embedding), generate=bool(models.chat))
+
+    def retrieve(body, request, mode):
+        source = PrivateSource(library(), body.corpus)
+        if (body.profile == DENSE and not models.embedding) or (mode == "ask" and not models.chat):
+            raise HTTPException(503, "model_disabled")
+        try:
+            return vectors.run(
+                source, body, mode=mode, verify_session=lambda: sessions.verify(request)
+            )
+        except Busy:
+            raise HTTPException(429, "Another vector request is running") from None
+        except Changed:
+            raise HTTPException(409, "Refresh the library before searching again") from None
+        except LowMemory:
+            raise HTTPException(503, "model_memory") from None
+        except LimitReached:
+            raise HTTPException(413, "Passage processing budget reached") from None
+        except ModelUnavailable as exc:
+            raise HTTPException(503, exc.code) from None
+
+    @routes.post("/vector/search")
+    def vector_search(body: PassageQuery, request: Request):
+        return retrieve(body, request, "search")
+
+    @routes.post("/extract")
+    def extract(body: PassageQuery, request: Request):
+        return retrieve(body, request, "extract")
+
+    @routes.post("/ask")
+    def ask(body: PassageQuery, request: Request):
+        return retrieve(body, request, "ask")
+
     @routes.get("/corpora/{corpus}")
     @routes.get("/corpora/{corpus}/index-status")
     def details(corpus: UUID):
@@ -204,7 +270,7 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
         assignment = lib.select(corpus)
         summary = lib.describe(corpus)
         available = [FTS] if summary.searchable else []
-        if summary.state == "ready":
+        if summary.bm_state == "ready":
             # Check the live serving path with zero terms. A revoked reader, missing
             # publication or stale statistics must never enable a BM25 selection.
             try:
@@ -217,12 +283,24 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
                 available.append(bm25.PROFILE)
         return available
 
+    @routes.post("/corpora/{corpus}/files")
+    def files(corpus: UUID, body: Inventory):
+        return library().files(corpus, body.name, body.limit, body.cursor)
+
+    @routes.post("/corpora/{corpus}/review")
+    def review(corpus: UUID, body: Review):
+        if any(len(name) > 160 for name in body.names):
+            raise InvalidPage()
+        return library().review(corpus, body.names)
+
     @routes.post("/search")
     def search(body: Query):
         lib = library()
         a = lib.select(body.corpus)
         req = Search(body.corpus, body.query, body.top_k, body.language, body.source, body.profile)
         page = SearchService(lib.auth).search(a.actor, req, body.cursor)
+        private = a.kind == "knowledge_base"
+        windows = evidence.snippets(lib.auth, a.actor, req, page.hits) if private else {}
         return {
             "profile": req.profile,
             "hits": [
@@ -232,12 +310,22 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
                     title=h.title,
                     excerpt=h.excerpt,
                     score=h.score,
-                    source_locator=h.source_locator,
+                    source_locator=basename(h.source_locator) if private else h.source_locator,
                 )
+                | windows.get(h.version_id, {})
                 for h in page.hits
             ],
             "cursor": page.cursor,
         }
+
+    def basename(locator):
+        return locator.replace("\\", "/").rsplit("/", 1)[-1] if locator else None
+
+    @routes.post("/documents/{document}/check")
+    def check_version(document: UUID, body: Current):
+        lib = library()
+        lib.check_version(body.corpus, document, body.version)
+        return {"current": True}
 
     @routes.get("/documents/{document}")
     def read(document: UUID, corpus: UUID):
@@ -255,7 +343,9 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
             title=v.title,
             body=v.body,
             language=v.language,
-            source_locator=v.source_locator,
+            source_locator=basename(v.source_locator)
+            if a.kind == "knowledge_base"
+            else v.source_locator,
         )
 
     @routes.get("/documents/{document}/original")

@@ -19,9 +19,17 @@ Refresh reloads grants and coverage. Changing corpus discards the results, pagin
 
 ## Working with local documents
 
-Use **Method** to select **Full text** or **BM25**. A library opens in full-text mode. BM25 is disabled until a current projection is available to the reader. Switching preserves the query, clears old hits and resets pagination. Scores are method-specific. Refresh after a publication or access change. The coverage and epoch in the corpus summary refer to FTS. See [independent publication commands](reports/scifact-bm25.md#reproduce-on-windows).
+Use **Method** to select **Full text** or **BM25**. A library opens in full-text mode. BM25 is disabled until a current projection is available to the reader. Switching preserves the query, clears old hits and resets pagination. Scores are method-specific. Refresh after a publication or access change. The FTS and BM25 cards use independent serving epochs. The signed [workbench](knowledge-base.md) can publish either method.
 
 Follow the [knowledge base workflow](knowledge-base.md) for explicit operator startup, signing, uploads and publication. The ordinary reader can open extracted text, select a PDF page and download the matching original through an authenticated request. PDF selection counts Unicode code points in the stored body. React escapes all document text. No input markup is mounted. A temporary blob URL is revoked after the download begins.
+
+## Workbench acceptance
+
+Build the locked client and run `node web/workbench-check.mjs` with the existing Chrome installation. Playwright routes synthetic requests in an isolated browser context. It exercises queue cancellation, unknown outcomes, selection and focus, failed publication, late responses, narrow layouts and expiry. This mode never connects to a database. Optional screenshots under an ignored local directory require `EKS_SYNTHETIC_SCREENSHOTS` and exclude login fields.
+
+The disposable Application runner can also run [the live check](../tests/application/test_workbench_browser.py) with temporary credentials, a fresh test-only workspace and a separate operator process. It uses a loopback socket and the test database, exercises seven generated formats, rejects a damaged PDF, verifies both publications, checks second-page navigation and download bytes, updates, removes and signs in again. A missing sandboxed Chrome is reported as a skip. Only the live check establishes browser-to-PostgreSQL behavior.
+
+Private search adds one bounded context window per hit. The server checks current visibility again for the returned versions in one batch. It looks for up to 16 distinct literal candidates of at most 64 code points, omitting analyzed stop words. Stemming or normalization can produce a ranked hit without a literal match. In that case use the ordinary excerpt. Only a complete span within one known physical page qualifies for automatic PDF navigation. The reader uses code points for stored offsets and escapes markup. Its own literal search is case-insensitive and does not span page boundaries. A committed revocation blocks subsequent requests. Text already delivered to an open view cannot be recalled.
 
 ## Task 001H verification
 

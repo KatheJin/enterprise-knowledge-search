@@ -9,7 +9,6 @@ import {
   ChevronRight,
   CircleAlert,
   Database,
-  Download,
   FileText,
   FlaskConical,
   Folder,
@@ -21,11 +20,9 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
-  X,
 } from "lucide-react"
 import {
   request,
-  download,
   Failure,
   message,
   type Corpus,
@@ -35,7 +32,9 @@ import {
   type Profile,
   type Hit,
 } from "./api"
+import { Highlight, Reader } from "./Reader"
 import { Manage } from "./Manage"
+import { PassageSearch } from "./Vector"
 import "./style.css"
 
 const number = (n: number) => n.toLocaleString("en-US")
@@ -145,107 +144,29 @@ function Login({ enter }: { enter: (s: Session) => void }) {
   )
 }
 
-function Reader({
-  doc,
-  close,
-  corpus,
-  token,
-  failed,
-}: {
-  doc: Detail
-  close: () => void
-  corpus: string
-  token: string
-  failed: (error: unknown) => void
-}) {
-  const modal = useRef<HTMLDialogElement>(null)
-  const [page, setPage] = useState(0)
-  const pages = doc.file?.format === "pdf" ? doc.file.positions : undefined
-  const span = pages?.[page]
-  const [saving, setSaving] = useState(false)
-  useEffect(() => {
-    modal.current?.showModal()
-  }, [])
-  return (
-    <dialog ref={modal} onCancel={close} aria-labelledby="doc-heading">
-      <div className="row">
-        <span className="label">
-          <FileText />
-          Document
-        </span>
-        <button aria-label="Close document" onClick={close}>
-          <X />
-        </button>
-      </div>
-      <h2 id="doc-heading">{title(doc)}</h2>
-      <small>Source · {doc.source_locator || "Unavailable"}</small>
-      <small>Language · {doc.language || "Unknown"}</small>
-      {doc.file && (
-        <div className="file-bar">
-          <span>
-            {doc.file.format.toUpperCase()} · {doc.file.positions.length} source{" "}
-            {doc.file.positions.length === 1 ? "position" : "positions"}
-          </span>
-          <button
-            disabled={saving}
-            onClick={async () => {
-              setSaving(true)
-              try {
-                await download(doc, corpus, token)
-              } catch (e) {
-                close()
-                failed(e)
-              } finally {
-                setSaving(false)
-              }
-            }}
-          >
-            <Download />
-            Download original
-          </button>
-        </div>
-      )}
-      {pages && span && (
-        <div className="pagination">
-          <button aria-label="Previous PDF page" disabled={!page} onClick={() => setPage(page - 1)}>
-            <ArrowLeft />
-          </button>
-          <label>
-            Page{" "}
-            <select
-              aria-label="PDF page"
-              value={page}
-              onChange={(e) => setPage(Number(e.target.value))}
-            >
-              {pages.map((p, i) => (
-                <option key={i} value={i}>
-                  {p.number}
-                </option>
-              ))}
-            </select>{" "}
-            of {pages.length}
-          </label>
-          <button
-            aria-label="Next PDF page"
-            disabled={page === pages.length - 1}
-            onClick={() => setPage(page + 1)}
-          >
-            <ArrowRight />
-          </button>
-        </div>
-      )}
-      <article key={page}>
-        {span
-          ? Array.from(doc.body).slice(span.start, span.end).join("") || "No text on this page."
-          : doc.body}
-      </article>
-    </dialog>
-  )
-}
-
 type SearchProps = { corpus: Corpus; token: string; expire: () => void }
 const FTS = "fts-en-or-v1"
 const BM25 = "bm25-en-v1"
+
+function SearchDesk(props: SearchProps) {
+  const [vectors, setVectors] = useState(false)
+  if (props.corpus.kind !== "knowledge_base") return <Workspace {...props} />
+  return (
+    <div className="desk-search">
+      <div className="search-modes" role="group" aria-label="Search mode">
+        <button aria-pressed={!vectors} onClick={() => setVectors(false)}>
+          <Search />
+          Keyword search
+        </button>
+        <button aria-pressed={vectors} onClick={() => setVectors(true)}>
+          <Layers />
+          Vector &amp; answers
+        </button>
+      </div>
+      {vectors ? <PassageSearch {...props} /> : <Workspace {...props} />}
+    </div>
+  )
+}
 
 function Workspace({ corpus, token, expire }: SearchProps) {
   const box = useRef<HTMLInputElement>(null)
@@ -281,11 +202,13 @@ function Workspace({ corpus, token, expire }: SearchProps) {
       : ["Project", "Documentation", "Database"]
   const reset = () => {
     setPage(undefined)
+    setDetails(undefined)
     setError("")
     setHistory([null])
   }
   function failed(e: unknown) {
     if (e instanceof Failure && e.status === 401) expire()
+    if (e instanceof Failure && e.status === 403) setBm25Ready(false)
     reset()
     setError(message(e))
   }
@@ -305,7 +228,7 @@ function Workspace({ corpus, token, expire }: SearchProps) {
     return () => window.removeEventListener("keydown", key)
   }, [details])
   async function run(text = query, cursors: (string | null)[] = [null]) {
-    if (!text.trim() || busy) return
+    if (!text.trim() || busy || !corpus.searchable || (profile === BM25 && !bm25Ready)) return
     setQuery(text)
     setBusy(true)
     setError("")
@@ -338,8 +261,9 @@ function Workspace({ corpus, token, expire }: SearchProps) {
         "documents/" + hit.document_id + "?corpus=" + corpus.id,
         token,
       )
-      if (doc.version_id !== hit.version_id) throw new Failure(422)
-      setDetails(doc)
+      if (doc.document_id !== hit.document_id || doc.version_id !== hit.version_id)
+        throw new Failure(422)
+      setDetails({ ...doc, literal: hit.literal })
     } catch (e) {
       failed(e)
     } finally {
@@ -385,7 +309,12 @@ function Workspace({ corpus, token, expire }: SearchProps) {
             }}
           />
           <kbd>/</kbd>
-          <button className="primary" disabled={busy || !corpus.searchable || !query.trim()}>
+          <button
+            className="primary"
+            disabled={
+              busy || !corpus.searchable || !query.trim() || (profile === BM25 && !bm25Ready)
+            }
+          >
             Search
             <ArrowRight />
           </button>
@@ -470,23 +399,35 @@ function Workspace({ corpus, token, expire }: SearchProps) {
                 <Layers />
                 {profile === FTS ? "Full-text index" : "BM25 index"}
               </h2>
-              <span className={corpus.state === "ready" ? "ready" : "label"}>
-                {corpus.state === "ready" ? <CheckCircle2 /> : <CircleAlert />}
-                {corpus.state}
+              <span
+                className={
+                  (profile === FTS ? corpus.state : corpus.bm_state) === "ready" ? "ready" : "label"
+                }
+              >
+                {(profile === FTS ? corpus.state : corpus.bm_state) === "ready" ? (
+                  <CheckCircle2 />
+                ) : (
+                  <CircleAlert />
+                )}
+                {profile === FTS ? corpus.state : bm25Ready ? corpus.bm_state : "Refresh needed"}
               </span>
             </div>
             <div className="stats">
               <div>
                 Indexed documents
                 <b>
-                  {number(corpus.covered)} <small>of {number(corpus.documents)}</small>
+                  {number(profile === FTS ? corpus.covered : corpus.documents)}{" "}
+                  <small>of {number(corpus.documents)}</small>
                 </b>
               </div>
               <div>
                 Coverage
                 <b>
                   {corpus.documents
-                    ? ((100 * corpus.covered) / corpus.documents).toLocaleString("en-US", {
+                    ? (
+                        (100 * (profile === FTS ? corpus.covered : corpus.documents)) /
+                        corpus.documents
+                      ).toLocaleString("en-US", {
                         maximumFractionDigits: 2,
                       }) + "%"
                     : "—"}
@@ -499,12 +440,26 @@ function Workspace({ corpus, token, expire }: SearchProps) {
                   </>
                 ) : (
                   <>
-                    Profile<b>BM25 v1</b>
+                    Index epoch<b>{corpus.bm_epoch}</b>
                   </>
                 )}
               </div>
             </div>
-            {!corpus.searchable && <p>No current indexed documents are available.</p>}
+            {corpus.kind === "knowledge_base" && (
+              <p className="method-summary">
+                FTS · {corpus.state} &nbsp; BM25 · {corpus.bm_state}
+              </p>
+            )}
+            {!corpus.searchable && (
+              <p>
+                {!corpus.documents
+                  ? "Empty knowledge base. Import files to begin."
+                  : "Publish FTS to search current files."}
+              </p>
+            )}
+            {corpus.searchable && !corpus.fresh && (
+              <p>Publish a fresh FTS snapshot before building BM25.</p>
+            )}
           </section>
         </>
       )}
@@ -528,10 +483,27 @@ function Workspace({ corpus, token, expire }: SearchProps) {
               <span className="rank">{String(offset + i + 1).padStart(2, "0")}</span>
               <span className="hitText">
                 <strong>{title(h)}</strong>
-                <span>{h.excerpt}</span>
+                <span>
+                  <Highlight
+                    text={h.excerpt}
+                    range={
+                      h.literal && {
+                        start: h.literal.offset,
+                        end: h.literal.offset + h.literal.end - h.literal.start,
+                      }
+                    }
+                  />
+                </span>
                 <small>
                   <FileText />
                   {h.source_locator || "Source unavailable"}
+                  {h.literal?.page
+                    ? " · Page " + h.literal.page
+                    : h.title_literal
+                      ? " · Literal in title"
+                      : h.literal
+                        ? " · Literal in text"
+                        : ""}
                 </small>
               </span>
               <span className="score" title="Compare scores only within this search and method.">
@@ -575,17 +547,22 @@ function Workspace({ corpus, token, expire }: SearchProps) {
 
 function Library({ session, expire }: { session: Session; expire: () => void }) {
   const [items, setItems] = useState<Corpus[]>([])
+  const [managing, setManaging] = useState(false)
+  const sequence = useRef(0)
   const [current, setCurrent] = useState<Corpus>()
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   const token = session.token
   async function load(selected?: string) {
+    const ticket = ++sequence.current
+    setManaging(false)
     setLoading(true)
     setError("")
     setCurrent(undefined)
     setItems([])
     try {
       const next = await request<Corpus[]>("corpora", token)
+      if (ticket !== sequence.current) return
       setItems(next)
       const active = selected ? next.find((c) => c.id === selected) : next[0]
       if (active) setCurrent(active)
@@ -596,10 +573,11 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
             : "No readable corpus available. Check access and refresh.",
         )
     } catch (e) {
+      if (ticket !== sequence.current) return
       if (e instanceof Failure && e.status === 401) expire()
       setError(message(e))
     } finally {
-      setLoading(false)
+      if (ticket === sequence.current) setLoading(false)
     }
   }
   useEffect(() => {
@@ -652,8 +630,10 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
             Library
             <ChevronRight /> <b>Search</b>
           </div>
-          {session.challenge && !loading && (
+          {session.challenge && (
             <Manage
+              disabled={loading}
+              onOpen={() => setManaging(true)}
               session={session}
               items={items}
               current={current}
@@ -666,7 +646,9 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
             Refresh
           </button>
         </header>
-        {current && <Workspace key={current.id} corpus={current} token={token} expire={expire} />}
+        {current && !managing && (
+          <SearchDesk key={current.id} corpus={current} token={token} expire={expire} />
+        )}
         {loading && (
           <p className="notice" role="status">
             Loading library…
