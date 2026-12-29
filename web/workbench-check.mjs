@@ -204,7 +204,11 @@ try {
   const click = async (name) => button(name).click()
   const see = async (locator) => locator.waitFor({ state: "visible" })
   const shown = (text) => see(page.getByText(text, { exact: true }).first())
-  const choose = async (batch) => page.locator("input[type=file]").setInputFiles(batch)
+  const picker = page.locator("input[type=file]:enabled")
+  const choose = async (batch) => {
+    await picker.waitFor({ state: "attached" })
+    await picker.setInputFiles(batch)
+  }
   const upload = async (batch) => {
     await choose(batch)
     await click("Import " + batch.length + (batch.length === 1 ? " file" : " files"))
@@ -262,7 +266,17 @@ try {
   await upload([...files, failed])
   await shown("7 accepted · 1 failed")
   if (!live) assert.equal(control.upload, 8)
-  await click("Retry Damaged.pdf")
+  stage = "single retry"
+  const [retry] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url() === origin + "/api/v1/workspace" &&
+        response.request().postDataJSON()?.action === "upload",
+    ),
+    click("Retry Damaged.pdf"),
+  ])
+  assert.equal((await retry.json()).status, "failed")
+  await picker.waitFor({ state: "attached" })
   await see(page.locator(".inventory .file-entry").nth(6))
   assert.equal(control.commands.filter((x) => x === "upload").length, 9)
   stage = "both publications"
@@ -353,6 +367,7 @@ try {
   await click("Confirm removal")
   await shown("Link removed. Originals and history were retained.")
   await shown("No matching files.")
+  await picker.waitFor({ state: "attached" })
   await page.keyboard.press("Escape")
   await see(page.getByRole("heading", { name: label, exact: true }))
   stage = "reopen and reconcile"
