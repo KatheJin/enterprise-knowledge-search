@@ -30,3 +30,9 @@ The read path rechecks the active proof even when only some old members remain a
 ## Refresh across windows
 
 Revision `0012_coverage` adds a stable, read-only overview. One authorized statement reads the serving epoch, live matching members, live file count, published size and the separate candidate total. A refreshed panel derives both coverage and creation eligibility from that statement, independently of the file list. Failed reads clear the view. The operator still verifies every signed target and refuses empty or changed sources. Run `node web/saved-check.mjs` for the six component transitions. The disposable database browser suite also changes membership and publishes from a separate window.
+
+## Task center
+
+Open file management to see the selected library, current and candidate sizes, verified progress and next action. Each step keeps the existing operator signature, database lease, fencing counter and snapshot checks. A failed or lost reply requires a fresh read. Pausing fences an in-flight completion. Uncommitted computation may repeat, committed files do not. Publication is a separate explicit decision.
+
+For handoff, pause and resume the same candidate in another authenticated operator window. Closing the browser cannot authorize more work. The isolated `experiments.workbench.takeover` protocol exercises a short-lived single-task driver with no keys or database access. It never calls the production operator. No durable delegable grant exists, so closed-page operation remains pending independent review. Run `python -m pytest -q tests/application/test_takeover.py`.

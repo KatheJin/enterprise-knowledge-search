@@ -125,6 +125,36 @@ def race(builder, cmd):
 @pytest.mark.postgres
 @pytest.mark.skipif(os.getenv("GITHUB_ACTIONS") != "true", reason="Disposable CI runner only")
 class TestSaved:
+    def test_pause_fences_completion_and_preserves_prefix(self, lab, monkeypatch):
+        source, builder, _, put, _, cmd = lab
+        for i in range(10):
+            put(f"Resume{i}.txt", b"sample")
+        cmd("create")
+        sent = []
+
+        def count(doc):
+            sent.append(doc.version)
+            return saved.blocks(doc)
+
+        monkeypatch.setattr("eks.saved_build.blocks", count)
+        cmd("advance")
+        prefix = set(sent)
+        assert len(prefix) == 8
+        old = cmd("advance", execute=False)
+        batch = builder.claim(old)
+        values = builder.compute(batch)
+        cmd("pause")
+        with pytest.raises(InvalidBuild):
+            builder.finish(old, batch, values)
+        assert saved.state(source)["processed"] == 8
+        assert not saved.state(source)["active"]
+        cmd("advance")
+        assert saved.state(source)["state"] == "ready"
+        assert len(sent) == 12 and not prefix.intersection(sent[8:])
+        with pytest.raises(InvalidBuild):
+            cmd("advance")
+        assert not saved.state(source)["active"]
+
     def test_authorized_counts_and_stale_controls(self, lab, auth):
         source, builder, files, put, _, cmd = lab
 

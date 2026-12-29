@@ -39,12 +39,13 @@ const short = (id: string | null) => id?.slice(0, 8) ?? "none"
 
 export function SavedPanel({
   id,
+  library,
   session,
   busy,
   run,
   send,
   revision,
-}: Omit<FileProps, "close"> & { revision?: string }) {
+}: Omit<FileProps, "close"> & { library: string; revision?: string }) {
   const [data, setData] = useState<Index>()
   const [review, setReview] = useState<IndexCommand>()
   const [warning, setWarning] = useState("")
@@ -96,6 +97,7 @@ export function SavedPanel({
     stop.current = false
     setStopping(false)
     setBuilding(continuous)
+    const controller = active.current
     void run(first ? "Updating saved passages" : "Checking saved passages", async () => {
       try {
         let next = first
@@ -104,8 +106,9 @@ export function SavedPanel({
           return
         }
         let previous = data?.processed ?? 0
-        while (next && !active.current.signal.aborted) {
+        while (next && !controller.signal.aborted) {
           const reply = await send(next)
+          if (controller.signal.aborted) return
           const refreshed = await read()
           if (reply.status !== "recorded") {
             setWarning("Request rejected. Check the current version and limits before continuing.")
@@ -134,6 +137,7 @@ export function SavedPanel({
           }
         }
       } catch (e) {
+        if (controller.signal.aborted) return
         setData(undefined)
         if (!(e instanceof Failure && [401, 403].includes(e.status)))
           setWarning("Outcome unknown. Refresh index before retrying.")
@@ -179,6 +183,21 @@ export function SavedPanel({
       </div>
       {data?.enabled && (
         <>
+          <div className="task-view" aria-label="Task center" role="region">
+            <h3>Index task · {library}</h3>
+            <p>Browser control · signed batches of up to 8 files. Close to stop requesting work.</p>
+            <details>
+              <summary>Operator handoff</summary>
+              <p>Pause after a batch. Open this library with operator access and refresh the index to resume the same build. Unattended delegation is off.</p>
+            </details>
+            <p role="status">
+              {data.outdated ? "Cancel the outdated build before starting another." :
+                !job ? data.current_count ? "Create a candidate to index current versions." : "Import files to start." :
+                data.state === "ready" ? "Ready for review. Publication requires confirmation." :
+                data.state === "working" && !data.expired ? "Wait for the current batch, then refresh." :
+                "Resume from the committed prefix or build one batch."}
+            </p>
+          </div>
           <p>
             Epoch {data.epoch} · {data.active ? "Serving " + short(data.active) : "Unpublished"} ·{" "}
             {data.coverage} of {data.current_count} files covered

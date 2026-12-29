@@ -452,6 +452,7 @@ try {
     await otherClick("Unlock tools")
     stage = "saved index first creation"
     await see(other.getByRole("button",{name:"Create saved index"}))
+    await see(other.getByRole("region",{name:"Task center"}))
     await click("Create saved index")
     await see(button("Pause build"))
     stage = "reject stale second operator"

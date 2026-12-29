@@ -330,7 +330,7 @@ export function Files({ id, session, busy, run, send, close }: FileProps) {
       )}
       {notice && <p role="status">{notice}</p>}
       {warning && <p role="alert">{warning}</p>}
-      {info && <SavedPanel id={id} session={session}
+      {info && <SavedPanel id={id} library={info.name} session={session}
         revision={info.epoch+"/"+info.bm_epoch} busy={busy} run={run} send={send} />}
       <h3>Import files</h3>
       <div className="picker">
