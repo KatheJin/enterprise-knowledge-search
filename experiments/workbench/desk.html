@@ -65,8 +65,17 @@ function show(i){
     if(n===3||n===5)button("取消",panel,()=>step(n-1))}
    const panel=el("div","",out);step(0)
  }else if(i===6){
-  const msg=el("p","已授权 · 引用可读",out)
-  button("撤销授权并再次读取",out,ev=>{msg.textContent=data.access==="denied"?"访问已拒绝，未返回任何正文。":"未验证";ev.target.disabled=true})
+  el("p","MCP 只读工具 · 合成会话回放。切换界面语言，对照案例 2 的同版本引文。",out)
+  const lang=el("select","",out);lang.setAttribute("aria-label","回放界面语言")
+  for(const text of ["简体中文","日本語","English"])el("option",text,lang)
+  const hint=el("p","",out),msg=el("article","",out)
+  const open=button("",out,()=>{msg.textContent=data.reader.matched?data.reader.quote:"未验证"})
+  const change=()=>{const n=lang.selectedIndex
+   hint.textContent=["问题或检索词","質問または検索語","Question or search terms"][n]+" · "+data.cases[1].question
+   open.textContent=["打开引用","引用を開く","Open citation"][n]}
+  lang.onchange=change;change()
+  msg.textContent="search_documents → read_evidence · 已核对版本"
+  button("撤销授权并再次读取",out,ev=>{msg.textContent=data.access==="denied"&&data.reader.rejected?"访问已拒绝，未返回任何正文。":"未验证";ev.target.disabled=true;open.disabled=true})
  }else{
   el("p","记录缺少方法或必要分组时，禁止将缺失记录作为零分或正确拒答。",out)
   button("验证缺项记录",out,e=>{el("p",data.damaged+" · 停止比较",out);e.target.disabled=true})

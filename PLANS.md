@@ -99,3 +99,7 @@ Compose answers only from authorized evidence. Verify each citation against its 
 ## Phase 6 — Scale & Production Engineering
 
 Follow the [resource ladder](docs/resource-budget.md). Record ingest throughput, build cost, tail latency, quality and recovery on the same release and machine profile. Add monitoring, backup/restore drills and failure runbooks. Exit with a reproducible capacity envelope, including the first limiting resource and any unattempted tiers. A 500,000-document run is a target subject to earlier gates.
+
+## Task 026 review checkpoint
+
+The [workbench verification notes](docs/reports/workbench-026.md) separate synthetic evidence quality, file costs, temporary database acceptance and pending integrations. The reader now has three interface languages, separate [file history permissions](docs/architecture/file-history.md), explicit saved task recovery and an opt-in [local tool protocol](docs/architecture/mcp-reader.md). Closed-page delegation remains isolated. Keep real-model quality, hardware approval and third-party interoperability independent of this engineering review.

@@ -1,5 +1,6 @@
 """Synthetic tenant provisioning on the verified test database only."""
 
+import os
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -29,12 +30,39 @@ from eks.settings import ROOT, Settings
 
 
 @pytest.fixture(scope="session")
-def project_db():
+def project_db(request):
     with pytest.MonkeyPatch.context() as env:
         env.setenv("EKS_ENVIRONMENT", "test")
         settings = Settings()
         assert settings.database == "eks_test"
-        command.upgrade(Config(str(ROOT / "alembic.ini")), "head")
+        config = Config(str(ROOT / "alembic.ini"))
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            # Exercise separate committed upgrades only on the fresh tagged test runner.
+            engine = build_engine(settings, migration=True)
+            try:
+
+                def revision():
+                    with engine.begin() as db:
+                        verify_target(db, settings, migration=True)
+                        db.exec_driver_sql("SET LOCAL ROLE eks_test_owner")
+                        if not db.scalar(text("SELECT to_regclass('eks_meta.alembic_version')")):
+                            return None
+                        return db.execute(
+                            text("SELECT version_num FROM eks_meta.alembic_version")
+                        ).scalar_one()
+
+                if revision() is None:
+                    for target in ("0011_saved", "0012_coverage", "0013_history"):
+                        command.upgrade(config, target)
+                        assert revision() == target
+                    reporter = request.config.pluginmanager.get_plugin("terminalreporter")
+                    if reporter:
+                        reporter.write_line(
+                            "Fresh test database stepped through 0011, 0012 and 0013."
+                        )
+            finally:
+                engine.dispose()
+        command.upgrade(config, "head")
         yield settings
 
 

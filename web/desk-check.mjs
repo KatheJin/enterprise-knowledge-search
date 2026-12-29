@@ -30,7 +30,17 @@ try{
       }
       if(i===4)for(const name of ["恢复 v1","取消","恢复 v1","确认恢复"])await press(name)
       if(i===5)for(let n=0;n<6;n++)await page.locator(".go").click()
-      if(i===6)await press("撤销授权并再次读取")
+      if(i===6){
+        const menu=page.getByLabel("回放界面语言")
+        for(const [i,label] of ["打开引用","引用を開く","Open citation"].entries()){
+          await menu.selectOption({index:i})
+          await press(label)
+          assert.match(await page.locator("#case article").innerText(),/27 credits/)
+        }
+        await press("撤销授权并再次读取")
+        assert.equal(await page.locator("#case article").innerText(),"访问已拒绝，未返回任何正文。")
+        assert.ok(await page.getByRole("button",{name:"Open citation"}).isDisabled())
+      }
       if(i===7)await press("验证缺项记录")
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     }

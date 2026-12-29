@@ -180,3 +180,38 @@ class TestHistory:
         with ThreadPoolExecutor(2) as pool:
             workers = [pool.submit(attempt) for _ in range(2)]
             assert sorted(f.result() for f in workers) == [0, 3]
+
+    def test_publish_during_reviewed_restore(self, lab, auth):
+        from threading import Event
+
+        source, _, files, _, _, cmd = lab
+        op, q = prepare(lab)
+        cmd("create")
+        cmd("advance")
+        checked = Event()
+        release = Event()
+        calls = 0
+
+        def gate():
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                checked.set()
+                assert release.wait(timeout=10)
+
+        with ThreadPoolExecutor(1) as pool:
+            attempt = pool.submit(restore, auth, source.actor, files, op, gate)
+            try:
+                assert checked.wait(timeout=10)
+                cmd("publish")
+                before = saved.state(source)
+                assert before["coverage"] == 1
+            finally:
+                release.set()
+            assert attempt.result(timeout=10)["revision"] == 3
+        after = saved.state(source)
+        assert after["epoch"] == before["epoch"] and after["active"] == before["active"]
+        assert after["coverage"] == 0 and after["stale"]
+        assert not saved.search(source, "beta", 1, lambda: None)["hits"]
+        with pytest.raises(AccessDenied):
+            history.view(source, q, lambda: None)

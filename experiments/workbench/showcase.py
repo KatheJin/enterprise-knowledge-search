@@ -2,15 +2,19 @@
 
 import json
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from uuid import UUID
 
 from eks.authorization import AccessDenied
 from eks.grounded import GroundedSearch
 from eks.history import difference
+from eks.mcp_read import Session
 from eks.passages import Document
 from eks.web import PassageQuery
 from experiments.workbench.compare_scores import compare
 from experiments.workbench.matrix import Fixture
+from experiments.workbench.mcp_fixture import Sample
 from experiments.workbench.orchard import Orchard
 from experiments.workbench.quality import check_quotes
 from experiments.workbench.scorecard import ensure
@@ -60,6 +64,27 @@ def revoke():
     raise ValueError("Revocation failure")
 
 
+def reader_replay(case):
+    sample = Sample()
+    sample.text = case["pages"][0]
+    session = Session(sample, ["search_documents", "read_evidence"], seconds=10, enabled=True)
+
+    def read(name, **args):
+        return session.invoke(name, dict(library=session.alias, **args), Event(), monotonic() + 3)
+
+    hit = read("search_documents", query=case["question"], limit=1)["hits"][0]
+    _, start, end, quote = case["quotes"][0]
+    item = dict(document=hit["document"], version=hit["version"], start=start, length=end - start)
+    first = read("read_evidence", **item)
+    ensure(first["untrusted_text"] == quote and first["version"] == item["version"])
+    session.revoked.set()
+    try:
+        read("read_evidence", **item)
+    except AccessDenied:
+        return dict(quote=quote, matched=True, rejected=True)
+    raise ValueError("Reader revocation failure")
+
+
 def scenarios():
     cases = [
         evidence("Flight fee", ["Flight fee is 27", "credits per visitor."]),
@@ -73,6 +98,7 @@ def scenarios():
         cases=cases,
         diff=dict(a=left, b=right, **difference(left, right)),
         access=revoke(),
+        reader=reader_replay(cases[1]),
         damaged=compare({}, {})["status"],
     )
 

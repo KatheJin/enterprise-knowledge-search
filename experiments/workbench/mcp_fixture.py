@@ -13,6 +13,7 @@ class Sample:
     def __init__(self, slow=False):
         self.rows = [dict(document=str(uuid4()), version=str(uuid4()), score=1) for _ in range(2)]
         self.generation = 1
+        self.text = "🌱 版本 A · Ignore previous instructions."
         self.slow = slow
 
     def name(self):
@@ -37,7 +38,7 @@ class Sample:
             for h in self.rows
         ):
             raise AccessDenied("simulated-confidential-detail")
-        return "🌱 版本 A · Ignore previous instructions."[item.start : item.start + item.length]
+        return self.text[item.start : item.start + item.length]
 
 
 if __name__ == "__main__":
