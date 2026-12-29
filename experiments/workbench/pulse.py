@@ -81,10 +81,10 @@ def workload(channel, ending, case, prewarm=False):
         channel.close()
         return
     worker = threading.Thread(target=sample, daemon=True)
+    startup = time.monotonic()
     send("ready")
     worker.start()
     try:
-        startup = time.monotonic()
         while not sampled.wait(TICK):
             if ending.is_set() or not worker.is_alive():
                 return
@@ -92,6 +92,11 @@ def workload(channel, ending, case, prewarm=False):
                 send("sampler_gap")
                 return
         start = time.monotonic()
+        if ending.is_set() or not worker.is_alive():
+            return
+        if start - startup > FRESH:
+            send("sampler_gap")
+            return
         send("work")
         while time.monotonic() - start < FRESH + 0.4 and not ending.wait(TICK):
             if not worker.is_alive():

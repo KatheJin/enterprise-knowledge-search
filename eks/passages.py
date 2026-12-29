@@ -105,8 +105,27 @@ def regions(doc):
         raise LimitReached()
 
 
+_ABBREVIATION = re.compile(
+    r"(?:\b(?:[a-z]\.)+[a-z]|\b(?:mr|mrs|dr|prof|no|approx|vs|etc))\.$", re.I
+)
+_CONTINUATION = re.compile(
+    r"\s*(?:[%％‰℃°]|(?:only|unless|except|if|provided|with|per|percent|kg|km|ml)\b|公斤|摄氏|のみ|場合|キロ)",
+    re.I,
+)
+
+
 def sentence_break(text, at):
-    return text[at] in "\r\n!?。！？" or (text[at] == "." and not text[at + 1 : at + 2].isdecimal())
+    char = text[at]
+    if char in "\r\n":
+        # A single physical line break (including CRLF) can wrap a fact.
+        if text.startswith("\r\n", at):
+            return False
+        return bool(re.match(r"[ \t]*(?:\r|\n)", text[at + 1 : at + 481]))
+    if char != ".":
+        return char in "!?。！？"
+    if text[at + 1 : at + 2].isdecimal() or re.match(r"[A-Za-z]\.", text[at + 1 : at + 3]):
+        return False
+    return not _ABBREVIATION.search(text[max(0, at - 16) : at + 1])
 
 
 def passages(docs):
@@ -134,7 +153,11 @@ def passages(docs):
                     if len(result) >= MAX_CHUNKS:
                         raise LimitReached()
                     before = begin - 1
-                    while before >= first and doc.body[before] in " \t":
+                    while (
+                        before >= first
+                        and doc.body[before] in " \t\r\n"
+                        and not sentence_break(doc.body, before)
+                    ):
                         before -= 1
                     last = begin + len(value)
                     after = last
@@ -149,10 +172,22 @@ def passages(docs):
                             begin + len(value),
                             number,
                             value,
-                            before >= first and not sentence_break(doc.body, before),
-                            after < stop
-                            and doc.body[after] not in "\r\n"
-                            and not sentence_break(doc.body, last - 1),
+                            (before >= first and not sentence_break(doc.body, before))
+                            or (first > 0 and before < first and bool(_CONTINUATION.match(value))),
+                            not sentence_break(doc.body, last - 1)
+                            and (
+                                (
+                                    after < stop
+                                    and not (
+                                        doc.body[after] in "\r\n"
+                                        and sentence_break(doc.body, after)
+                                    )
+                                )
+                                or (
+                                    after >= stop
+                                    and bool(_CONTINUATION.match(doc.body[stop : stop + 480]))
+                                )
+                            ),
                         )
                     )
                 if end == stop:

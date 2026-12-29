@@ -185,11 +185,11 @@ def test_dense_semantic_cache_and_model_change():
     assert not run(engine, s, "water")["hits"]
     got = run(engine, s, "water", "ask", DENSE)
     assert got["status"] == "answered" and got["hits"][0]["page"] == 2
-    assert m.calls == [3, 1] and m.replies == 1
+    assert m.calls == [3, 1, 2] and m.replies == 1  # verify the actual cited sentence
     claim = got["claims"][0]
     assert s.docs[0].body[claim["start"] : claim["end"]] == "east terrace"
     run(engine, s, "water", "search", DENSE)
-    assert m.calls == [3, 1, 1]
+    assert m.calls == [3, 1, 2, 1]
     m.tag = "v2"
     run(engine, s, "water", "search", DENSE)
     assert m.calls[-2:] == [3, 1]

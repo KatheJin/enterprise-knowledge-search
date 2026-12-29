@@ -50,7 +50,7 @@ def supports(answer, quote, sentence):
     def phrase(value):
         return re.sub(r"\bstarts\b", "start", value.casefold().strip().rstrip(".!?。！？"))
 
-    if _PROTECTED.search(sentence):
+    if "\n" in sentence or "\r" in sentence or _PROTECTED.search(sentence):
         return all(
             value.strip() in (sentence, sentence.removesuffix(".").removesuffix("。"))
             for value in (quote, answer)
@@ -115,24 +115,32 @@ def words(value):
 
 
 def requested_groups(question):
-    groups = [
-        set(words(_QUESTION.sub(" ", segment.strip(" ?？")))) for segment in _LINKS.split(question)
-    ]
-    groups = [group for group in groups if group]
-    # "device weight and color" shares a subject. A different device in
-    # the next sentence cannot supply that second property.
-    if len(groups) > 1:
-        subjects = [
-            {w for w in group if not _ATTRIBUTE.fullmatch(w)}
-            for group in groups
-            if any(_ATTRIBUTE.fullmatch(w) for w in group)
-        ]
-        shared = [s for s in subjects if s]
-        if len(shared) == 1:
-            for group in groups:
-                if all(_ATTRIBUTE.fullmatch(w) for w in group):
-                    group.update(shared[0])
-    return groups
+    pieces = [list(words(_QUESTION.sub(" ", s.strip(" ?？")))) for s in _LINKS.split(question)]
+    pieces = [p for p in pieces if p]
+    if len(pieces) < 2:
+        return [set(p) for p in pieces]
+    # Bind elliptical coordinated nouns to the named subject. Two independently
+    # specified noun phrases keep separate owners, even across documents.
+    first = pieces[0]
+    if len(first) > 1:
+        for p in pieces[1:]:
+            if len(p) == 1:
+                p[:0] = first[:-1]
+    elif "の" in first[0]:
+        owner = first[0].rsplit("の", 1)[0]
+        for p in pieces[1:]:
+            if len(p) == 1 and "の" not in p[0]:
+                p[0] = owner + "の" + p[0]
+    elif re.fullmatch(r"[一-龥]{3,}", first[0]):
+        suffix = _ATTRIBUTE.search(first[0])
+        for p in pieces[1:]:
+            if len(p) == 1 and len(p[0]) <= 2:
+                owner = first[0][: suffix.start()] if suffix else first[0][:-2]
+                if owner:
+                    p[0] = owner + p[0]
+    elif len(pieces[-1]) > 1 and _ATTRIBUTE.fullmatch(first[0]):
+        first.extend(pieces[-1][1:])
+    return [set(p) for p in pieces]
 
 
 def relevant(question, candidates, *, dense=False):
@@ -169,7 +177,14 @@ def relevant(question, candidates, *, dense=False):
                 key=len,
             )
             # A single bare topic may be a semantic synonym in dense mode.
-            semantic = dense and bare_topic and len(groups) == 1 and len(group) == 1
+            semantic = (
+                callable(dense)
+                and bare_topic
+                and len(groups) == 1
+                and not present
+                and not group.intersection(words(part.text))
+                and dense(part, sentence)
+            )
             if present == group or semantic:
                 if not bare_topic and claim["answer"].strip(".。") != sentence.strip(".。"):
                     continue

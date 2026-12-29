@@ -53,7 +53,9 @@ The [evidence checks](../../eks/evidence_text.py) preserve decimal points and ve
 
 The checks look for content words together, recognize common question forms and screen for missing values and embedded instructions in English, Chinese and Japanese. Each requested group needs evidence. A short topic query can combine different pages of one PDF. Dense generation permits a single bare English topic to rely on the existing semantic threshold for synonyms. Property questions still require textual support. Unrelated proposals cannot fill a gap. A failed fact check invalidates the response. When validated proposals cover the request, the server returns the contributing claims.
 
-These rules can miss an instruction or a qualifier and can refuse correct paraphrases. Page boundaries, line breaks and abbreviation punctuation can interrupt a sentence. The [review comparison](../reports/workbench-remediation.md) measures the effect with generated fixtures and a deliberately limited generator substitute.
+Single line breaks can continue a measurement or condition. Paragraphs, pages and explicit terminators bound quotations. A multiline fact needs the whole sentence, including the original line endings. Common abbreviations stay inside their sentence. Coordinated properties inherit a subject when one is omitted. Explicit subject phrases keep their own scope. A dense topic absent from a passage's wording needs a separate similarity check of the cited sentence against the question after a fresh disclosure check. When the topic occurs elsewhere in the passage, that match cannot support an unrelated sentence.
+
+These rules can miss an instruction or a qualifier and can refuse correct paraphrases. Unusual abbreviations, implicit subjects and word boundaries in unsegmented languages remain ambiguous. The [review comparison](../reports/workbench-remediation.md) records the earlier baseline. Run `python -B -m pytest -q tests/application/test_review_boundaries.py` for the separate boundary suite and `python -B -m experiments.workbench.review_quality` for the unchanged paired releases.
 
 ## Limits and API
 

@@ -1,5 +1,6 @@
 """Query-time vector retrieval and evidence-checked local answers for private libraries."""
 
+import math
 import re
 from dataclasses import dataclass
 from threading import Lock
@@ -20,6 +21,7 @@ from eks.passages import (
     InvalidCitation,
     LimitReached,
     Projection,
+    dense_unit,
     evidence_rank,
     passages,
     rank,
@@ -170,7 +172,7 @@ def checked_claims(value, selected, question=None, *, dense=False):
             or not isinstance(answer, str)
             or not answer.strip()
             or len(answer) > 400
-            or re.search(r"[\x00-\x08\x0b-\x1f\ud800-\udfff]|\[\d+\]", answer)
+            or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]|\r(?!\n)|\[\d+\]", answer)
             or not isinstance(quote, str)
             or len(quote.strip()) < 4
             or len(quote) > 480
@@ -349,7 +351,22 @@ class GroundedSearch:
             generated = self.models.generate(question, [p.text for p in evidence], deadline)
             if self.models.identity(self.models.chat, deadline) != identity:
                 raise Changed()
-            result["claims"] = checked_claims(generated, evidence, question, dense=dense)
+
+            def confirm_synonym(part, sentence):
+                # A passage vector says nothing about a particular sentence.
+                check()
+                source.verify(start, [part])
+                vectors = encode([question, sentence])
+                if self.models.identity(self.models.embedding, deadline) != version:
+                    raise Changed()
+                if not isinstance(vectors, list) or len(vectors) != 2:
+                    raise InvalidCitation()
+                dim = len(projection.rows[0])
+                return math.sumprod(*(dense_unit(v, dim) for v in vectors)) >= 0.40
+
+            result["claims"] = checked_claims(
+                generated, evidence, question, dense=confirm_synonym if dense else False
+            )
             if result["claims"]:
                 result["status"] = "answered"
         check()
