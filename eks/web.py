@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import os
 import re
 import secrets
 from collections import deque
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from eks import bm25, evidence
+from eks import bm25, evidence, saved
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
 from eks.compare import Method, compare
@@ -44,6 +45,7 @@ class WebProfile:
     proof: bytes = field(repr=False)
     assignments: tuple[Assignment, ...]
     workspace: Workspace | None = None
+    saved_enabled: bool = False
 
     @classmethod
     def workstation(cls, settings: Settings, workspace: Workspace | None = None):
@@ -52,7 +54,12 @@ class WebProfile:
         key = LOGIN.read_text("ascii")
         if not re.fullmatch("[a-f0-9]{64}", key):
             raise ValueError("Invalid web credential")
-        return cls(digest(key), profile(settings), workspace)
+        return cls(
+            digest(key),
+            profile(settings),
+            workspace,
+            workspace is not None and os.getenv("EKS_SAVED_INDEX") == "1",
+        )
 
 
 class Sessions:
@@ -118,6 +125,12 @@ class PassageQuery(Body):
     profile: Literal["tfidf-passages-v1", "local-dense-v1"] = SPARSE
     hybrid: bool = Field(default=False, strict=True)
     top_k: StrictInt = Field(default=5, ge=1, le=10)
+
+
+class SavedQuery(Body):
+    corpus: UUID
+    query: str = Field(min_length=1, max_length=512)
+    top_k: StrictInt = Field(default=8, ge=1, le=10)
 
 
 class Comparison(Body):
@@ -235,7 +248,36 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
     def capabilities(corpus: UUID):
         source = PrivateSource(library(), corpus)
         source.stamp()
-        return dict(semantic=bool(models.embedding), generate=bool(models.chat))
+        result = dict(semantic=bool(models.embedding), generate=bool(models.chat))
+        if web.saved_enabled:
+            result["saved"] = True
+        return result
+
+    @routes.get("/corpora/{corpus}/saved")
+    def saved_state(corpus: UUID, request: Request):
+        source = PrivateSource(library(), corpus)
+        if not web.saved_enabled:
+            source.stamp()
+            return dict(enabled=False)
+        data = saved.state(source)
+        sessions.verify(request)
+        return dict(enabled=True, **data)
+
+    @routes.post("/saved/search")
+    def saved_search(body: SavedQuery, request: Request):
+        if not web.saved_enabled:
+            raise AccessDenied()
+        if not body.query.strip() or "\x00" in body.query:
+            raise InvalidPage()
+        try:
+            return saved.search(
+                PrivateSource(library(), body.corpus),
+                body.query,
+                body.top_k,
+                lambda: sessions.verify(request),
+            )
+        except Changed:
+            raise HTTPException(409, "saved_unavailable") from None
 
     def retrieve(body, request, mode):
         source = PrivateSource(library(), body.corpus)

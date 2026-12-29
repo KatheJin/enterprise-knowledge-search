@@ -25,6 +25,7 @@ from eks.file_input import FileRejected, LocalFile
 from eks.indexing import InvalidBuild
 from eks.knowledge import enable, importer, publish
 from eks.local_library import BINDINGS, manage, private_reader
+from eks.saved_build import Builder
 from eks.services import CorpusService, StaleFile
 from eks.settings import Settings
 from eks.startup import StartupError, inspect_app, serve
@@ -77,9 +78,21 @@ class Remove(Command):
     confirm: Literal["unlink"]
 
 
+class Saved(Command):
+    action: Literal["saved"]
+    operation: Literal["create", "pause", "advance", "cancel", "publish", "rollback"]
+    corpus: UUID
+    epoch: int = Field(ge=0, le=2**53 - 1)
+    serial: int = Field(ge=0, le=2**53 - 1)
+    stamp: str = Field(pattern="^[a-f0-9]{64}$")
+    target: UUID | None
+    confirm: UUID | None = None
+
+
 Commands = TypeAdapter(
     Annotated[
-        Unlock | Create | Publish | PublishBM25 | Upload | Remove, Field(discriminator="action")
+        Unlock | Create | Publish | PublishBM25 | Upload | Remove | Saved,
+        Field(discriminator="action"),
     ]
 )
 
@@ -104,7 +117,8 @@ def operator_key(folder: Path, *, pair=False):
 
 
 class Operator:
-    def __init__(self, auth, folder, guard):
+    def __init__(self, auth, folder, guard, *, saved=False):
+        self.saved = saved
         self.auth = auth
         self.folder = folder
         self.guard = guard
@@ -156,6 +170,15 @@ class Operator:
         with self.auth.authorized(reader.actor, command.corpus, "read"):
             pass
         files = importer(self.folder, command.corpus)
+        if isinstance(command, Saved):
+            if not self.saved:
+                raise AccessDenied()
+            try:
+                return Builder(
+                    self.auth.settings, reader.actor, files.actor, command.corpus, self.guard
+                ).execute(command)
+            except InvalidBuild:
+                return dict(status="failed", error="index_changed")
         if isinstance(command, Remove):
             CorpusService(self.auth).remove_file(
                 files.actor,
@@ -197,7 +220,12 @@ def serve_operator(pipe):
             return
         engine = build_engine(settings)
         try:
-            op = Operator(AuthorizationService(engine, settings), BINDINGS, guard)
+            op = Operator(
+                AuthorizationService(engine, settings),
+                BINDINGS,
+                guard,
+                saved=os.getenv("EKS_SAVED_INDEX") == "1",
+            )
             pipe.send_bytes(op.instance.encode())
             while True:
                 packet = pipe.recv_bytes(MAX_MESSAGE + 64)
