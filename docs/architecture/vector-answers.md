@@ -7,7 +7,7 @@ This workbench preview covers a single question over one authorized private know
 Follow the [private workspace guide](../knowledge-base.md) with the [generated samples](../web-client.md#workbench-acceptance). Select that knowledge base and open **Vector & answers**. Use **Local TF-IDF** and type `irrigation`.
 
 1. **Find passages** ranks current text even before the first FTS publication. Each document contributes its best passage. Use Ctrl+Enter or Command+Enter to start a search.
-2. **Extract quotes** shows original sentences containing matching terms. Open the citation to see the actual sentence on the second physical page of the generated PDF.
+2. **Extract quotes** selects complete original sentences that cover the request. Open the citation to see the actual sentence on the second physical page of the generated PDF.
 3. With a current BM25 publication, select **Include BM25** to combine both rankings. A stale publication rejects a hybrid request. Refresh the library and publish again or explicitly turn off fusion.
 4. **Semantic** uses dense embeddings when configured. **Ask AI** retrieves with the selected method and then asks a configured generator to answer from up to four passages. Each accepted claim shows a verbatim quote. Open its citation to verify the interpretation. Unsupported questions can return no answer.
 
@@ -34,6 +34,8 @@ The [adapter](../../eks/local_models.py) connects only to `127.0.0.1:11434`. It 
 
 The daemon is a separate trust boundary. Whoever controls its port can receive model inputs. Loopback and tag checks alone cannot prove offline execution, prevent telemetry or authenticate the daemon. Dense indexing sends all visible passage text in batches and sends the query separately. Generation sends only the question and selected numbered text. The client omits filenames, document identifiers and application credentials from both model payloads. Text itself may contain private information. Already sent inputs cannot be recalled by revoking access. No conversation history, document text, prompts, answers or vector files are written by this feature. In-memory vectors remain sensitive.
 
+Model identity verification requires an exact tag, a SHA-256 digest, a nonempty metadata object and an explicit list of capabilities including `embedding` or `completion` for the requested operation. Older services that omit this list fail closed. The configuration indicators alone do not establish compatibility.
+
 ## Retrieval and access
 
 - [PrivateSource](../../eks/grounded.py) resolves a server-held private reader and uses the existing runtime role and forced row-level security. It reads only live versions. One statement obtains the corpus stamp and bounded input. A changed policy, membership, version or serving epoch invalidates results when it changes that stamp.
@@ -42,6 +44,16 @@ The daemon is a separate trust boundary. Whoever controls its port can receive m
 - [Splitting and scoring](../../eks/passages.py) preserve original Unicode code point offsets. Passages span at most 480 characters with 64 characters of source overlap where possible. PDF passages stay within one physical page. Invalid page metadata rejects the projection.
 - TF-IDF uses NFC, case folding, English stop words, adjacent CJK pairs, log term frequency and smoothed inverse passage frequency. Both profiles rank by exact cosine over normalized vectors. Search keeps positive matches with stable document ID ties. Hybrid retrieval fuses the top 50 from each list using reciprocal rank with constant 60. Lexical-only search candidates need a matching body term. They cannot circumvent the answer evidence threshold.
 - Answers require at least 35% distinct query-term coverage in sparse mode or cosine at least 0.40 in dense mode. These are provisional filters, not calibrated confidence estimates. Extraction additionally requires a literal term match in the selected sentence. For extraction and generation, eligible documents can contribute several distinct passages, up to four in total. Within a document, weight each passage by its cosine relative to the best passage and multiply by the document rank score. Skip identical text and overlaps covering at least half of the shorter passage. The generator can abstain. Each of up to three claims must reference a valid passage and quote an unambiguous exact substring. Duplicate and ambiguous quotes fail verification. A conservative phrase and qualifier check can reject unsupported answers, including valid paraphrases. The server binds the citation, and React renders plain text. Quote verification does not establish factual entailment. Review the original before relying on an answer.
+
+## Evidence sufficiency
+
+Search can return a passage naming an object even when it omits the requested property. Extraction selects original sentences. Generation considers only the sentences containing the proposed citations. Both answer modes can abstain while returning search evidence for inspection.
+
+The [evidence checks](../../eks/evidence_text.py) preserve decimal points and version components, reject clipped passage edges, and use original Unicode offsets. A detected quantity, condition or negation requires the whole sentence in both answer and quote, allowing omission of the final period. Neither model instructions nor normalized matching text can supply a citation offset.
+
+The checks look for content words together, recognize common question forms and screen for missing values and embedded instructions in English, Chinese and Japanese. Each requested group needs evidence. A short topic query can combine different pages of one PDF. Dense generation permits a single bare English topic to rely on the existing semantic threshold for synonyms. Property questions still require textual support. Unrelated proposals cannot fill a gap. A failed fact check invalidates the response. When validated proposals cover the request, the server returns the contributing claims.
+
+These rules can miss an instruction or a qualifier and can refuse correct paraphrases. Page boundaries, line breaks and abbreviation punctuation can interrupt a sentence. The [review comparison](../reports/workbench-remediation.md) measures the effect with generated fixtures and a deliberately limited generator substitute.
 
 ## Limits and API
 
