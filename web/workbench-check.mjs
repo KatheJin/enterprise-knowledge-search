@@ -766,9 +766,12 @@ try {
     await search("irrigation")
     await page.locator(".hit").first().click()
     control.deny = true
+    const denied=page.waitForResponse(r=>r.url().endsWith("/check"))
     await click("Previous PDF page")
+    assert.equal((await denied).status(),403)
     await see(page.getByRole("alert"))
     assert.equal(await page.locator("article,.hit").count(), 0)
+    control.deny = false
     stage = "unavailable and reconnect"
     control.down = true
     await page.getByTitle("Refresh library").click()
@@ -782,13 +785,16 @@ try {
     await see(page.getByLabel("Local access key"))
     control.expire = false
     await login()
-    stage="expired session cannot revive comparison"
+    stage="baseline for comparison expiry"
     await click("Compare")
     await page.getByLabel("Comparison question").fill("sample")
     await click("Compare results")
     await shown("Shared · 1")
+    stage="expired session cannot revive comparison"
+    const expired=page.waitForResponse(r=>r.url().endsWith("/compare"))
     control.expire=true
     await click("Compare results")
+    assert.equal((await expired).status(),401)
     await see(page.getByLabel("Local access key"))
     control.expire=false
     await login()
@@ -805,7 +811,9 @@ try {
     await see(page.getByRole("alert"))
     assert.equal(await page.locator(".claim,article,.hit").count(), 0)
     stage="saved search after revocation"
+    const savedDenied=page.waitForResponse(r=>r.url().endsWith("/saved/search"))
     await click("Search saved index")
+    assert.equal((await savedDenied).status(),403)
     await see(page.getByRole("alert"))
     assert.equal(await page.locator(".claim,article,.hit").count(), 0)
   }
