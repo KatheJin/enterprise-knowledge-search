@@ -37,7 +37,7 @@ def companion(pipe, settings, folder):
     engine = build_engine(settings)
     try:
         check_ready(engine, settings)
-        op = Operator(AuthorizationService(engine, settings), folder, lambda: None)
+        op = Operator(AuthorizationService(engine, settings), folder, lambda: None, saved=True)
         with pipe:
             pipe.send_bytes(op.instance.encode())
             while True:
@@ -90,7 +90,9 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
         child.close()
         try:
             assert parent.poll(15)
-            app = create_app(settings, web=WebProfile(digest(secret), (), Relay(parent)))
+            app = create_app(
+                settings, web=WebProfile(digest(secret), (), Relay(parent), saved_enabled=True)
+            )
             server = uvicorn.Server(
                 uvicorn.Config(
                     app,
@@ -158,7 +160,7 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                 assert withdrawn.is_set()
                 with capfd.disabled():
                     print(
-                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation, comparison, page navigation and six offline replays"
+                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation, comparison, page navigation, six offline replays and saved index concurrent windows, publish, search, rollback and revocation"
                     )
                 simulated = subprocess.run(
                     ["node", "web/workbench-check.mjs"],

@@ -16,6 +16,9 @@ type Source = {
 }
 type Claim = { answer: string; source: number; quote: string; start: number; end: number }
 type Result = {
+  epoch?: number
+  stale?: boolean
+  coverage?: number
   profile: string
   hybrid: boolean
   hits: Source[]
@@ -24,8 +27,8 @@ type Result = {
   status: "search" | "insufficient" | "answered" | "extracted"
   reason?: "clipped" | "incomplete" | "no_evidence"
 }
-type Capability = { semantic: boolean; generate: boolean }
-type Action = "vector/search" | "extract" | "ask"
+type Capability = { semantic: boolean; generate: boolean; saved?: boolean }
+type Action = "vector/search" | "extract" | "ask" | "saved/search"
 const SPARSE = "tfidf-passages-v1"
 const DENSE = "local-dense-v1"
 
@@ -106,6 +109,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
     const attempt = new AbortController()
     pending.current = attempt
     const signal = AbortSignal.any([active.current.signal, attempt.signal])
+    const saved = action === "saved/search"
     setBusy(
       action === "ask"
         ? "Checking evidence and preparing an answer…"
@@ -115,7 +119,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
       const next = await request<Result>(
         action,
         token,
-        {
+        saved ? {corpus:corpus.id,query:query.trim(),top_k:8} : {
           corpus: corpus.id,
           query: query.trim(),
           hybrid,
@@ -127,14 +131,18 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         125000,
       )
       if (
-        next.profile !== profile ||
-        next.hybrid !== hybrid ||
+        next.profile !== (saved ? "saved-tf-v1" : profile) ||
+        next.hybrid !== (saved ? false : hybrid) ||
         !Array.isArray(next.hits) ||
         next.claims.some((c) => !next.hits[c.source - 1])
       )
         throw new Failure(409)
       if (!signal.aborted) setResult(next)
     } catch (e) {
+      if (!signal.aborted && saved && e instanceof Failure && e.status===409) {
+        setError("Saved index unavailable or changed. Refresh or explicitly choose Find passages.")
+        return
+      }
       if (!signal.aborted) failed(e)
     } finally {
       if (!signal.aborted) {setBusy("");pending.current=undefined}
@@ -263,6 +271,8 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             <Search />
             Find passages
           </button>
+          {cap?.saved && <button type="button" disabled={blocked}
+            onClick={()=>run("saved/search")}>Search saved index</button>}
           <button
             type="button"
             className={cap?.generate ? "" : "primary"}
@@ -299,6 +309,10 @@ export function PassageSearch({ corpus, token, expire }: Props) {
       {error && <p role="alert">{error}</p>}
       {result && (
         <div aria-live="polite" className="passage-results">
+          {result.profile==="saved-tf-v1" && <p className="coverage">
+            Saved index · hashed terms only · epoch {result.epoch} · {result.coverage} current files
+            {result.stale && ". Index stale. Uncovered files are excluded. Rebuild or use Find passages."}
+          </p>}
           {result.status === "insufficient" && (
             <p className="coverage">
               Not enough supporting evidence. {result.reason==="clipped"?"A complete condition or sentence could not be verified.":

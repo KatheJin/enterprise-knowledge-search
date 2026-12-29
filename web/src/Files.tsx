@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { CheckCircle2, FileUp, Layers, RefreshCw, Trash2 } from "lucide-react"
 import { Failure, request, type Corpus, type Session } from "./api"
+import { SavedPanel, type IndexCommand } from "./SavedPanel"
 
 type Version = { version_id: string; revision: number }
 type Item = Version & {
@@ -22,13 +23,14 @@ export type Result = {
   epoch?: number
 }
 export type Action =
+  | IndexCommand
   | { action: "create"; name: string }
   | { action: "unlock" }
   | { action: "upload"; name: string; data: string; expected: string | null; guard: string }
   | { action: "remove"; document: string; expected: string; confirm: "unlink"; guard: string }
   | { action: "publish" }
   | { action: "publish_bm25"; fts_epoch: number; bm_epoch: number }
-type Props = {
+export type FileProps = {
   id: string
   session: Session
   busy: string
@@ -66,7 +68,7 @@ function outcome(row: Row) {
 }
 
 type Operation = "FTS" | "BM25"
-export function Files({ id, session, busy, run, send, close }: Props) {
+export function Files({ id, session, busy, run, send, close }: FileProps) {
   const [info, setInfo] = useState<Corpus>()
   const [last, setLast] = useState<Partial<Record<Operation, string>>>({})
   const [phase, setPhase] = useState("")
@@ -328,6 +330,8 @@ export function Files({ id, session, busy, run, send, close }: Props) {
       )}
       {notice && <p role="status">{notice}</p>}
       {warning && <p role="alert">{warning}</p>}
+      {info && <SavedPanel id={id} session={session} count={info.documents}
+        revision={info.epoch+"/"+info.bm_epoch} busy={busy} run={run} send={send} />}
       <h3>Import files</h3>
       <div className="picker">
         <input

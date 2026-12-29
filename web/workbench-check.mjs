@@ -85,6 +85,14 @@ async function simulate(route, url) {
   if (control.down) return error(503)
   if (path.endsWith("/corpora")) return send(created ? [summary] : [])
   if (path.endsWith("/workspace")) {
+    if (data.action === "saved") {
+      if (control.lostIndex) {
+        control.lostIndex=false
+        control.pendingBuild=randomUUID()
+        return route.abort()
+      }
+      return send({status:"failed"})
+    }
     if (data.action === "unlock") return control.reject ? error(403) : send({ status: "unlocked" })
     if (data.action === "create") {
       created = true
@@ -143,6 +151,12 @@ async function simulate(route, url) {
   summary.state = !summary.epoch ? "unbuilt" : summary.fresh ? "ready" : "stale"
   summary.bm_state = !summary.bm_epoch ? "unbuilt" : rows.every((v) => v.bm25) ? "ready" : "stale"
   if (path.endsWith("/index-status")) return send(summary)
+  if (path.endsWith("/saved")) {
+    if (control.lateIndex) await new Promise(resolve=>setTimeout(resolve,450))
+    return send({enabled:true,state:control.pendingBuild?"queued":"idle",epoch:0,serial:1,
+      coverage:0,stamp:guard,candidate:control.pendingBuild??null,total:rows.length,
+      chunks:0,processed:0,reused:0})
+  }
   if (path.endsWith("/review")) return send({ guard, items: data.names.map((n) => entries.get(n) ?? null) })
   if (path.endsWith("/files")) {
     const items = rows.filter((v) => v.name.includes(data.name))
@@ -367,6 +381,49 @@ try {
   await shown("Both methods are available. Return to search to compare results.")
   assert.deepEqual(control.commands.slice(-2), ["publish", "publish_bm25"])
   await shot("indexes")
+  if (live) {
+    stage = "two operators review same saved slot"
+    const other=await page.context().newPage()
+    other.setDefaultTimeout(10000)
+    await other.route("**/*", route=>{
+      const req=route.request()
+      if(new URL(req.url()).origin!==origin || req.postData()?.includes(input.operator)) return route.abort()
+      return route.continue()
+    })
+    await other.goto(origin)
+    await other.getByLabel("Local access key").fill(input.password)
+    const otherClick=name=>other.getByRole("button",{name,exact:true}).click()
+    await otherClick("Sign in")
+    await otherClick("Manage files")
+    await other.getByLabel("Operator key").fill(input.operator)
+    await otherClick("Unlock tools")
+    await see(other.getByRole("button",{name:"Create saved index"}))
+    await click("Create saved index")
+    await see(button("Pause build"))
+    await otherClick("Create saved index")
+    await see(other.getByText(/Request rejected/))
+    await otherClick("Refresh index")
+    await otherClick("Pause build")
+    await see(other.getByText(/Paused by operator/))
+    await other.close()
+    stage = "recover and publish saved index"
+    await click("Refresh index")
+    await see(page.getByText(/Paused by operator/))
+    await click("Resume build")
+    await click("Publish saved index")
+    await click("Keep current state")
+    await click("Publish saved index")
+    await click("Confirm publish")
+    await see(page.getByText(/Epoch 1 .*7 of 7 files covered/))
+  } else {
+    stage="interrupted saved response"
+    control.lostIndex=true
+    await click("Create saved index")
+    await see(page.getByText(/Outcome unknown. Refresh index/))
+    await click("Refresh index")
+    await see(button("Pause build"))
+    control.pendingBuild=null
+  }
   if (!live) {
     stage = "refuse chain on unexpected epoch"
     const count = control.commands.length
@@ -456,6 +513,16 @@ try {
   await click("Vector & answers")
   const question = page.getByLabel("Question or search terms")
   await question.fill("irrigation")
+  if(live){
+    stage="exact saved passage and page"
+    await click("Search saved index")
+    await see(page.getByText(/hashed terms only .*epoch 1/))
+    await page.locator(".passage-results .hit").filter({hasText:"Field guide.pdf"}).click()
+    await see(page.locator("article mark").filter({hasText:/irrigation/i}))
+    assert.equal(await page.getByLabel("PDF page",{exact:true}).inputValue(),"1")
+    await click("Back to results")
+  }
+  stage="passage search and hybrid extraction"
   await click("Find passages")
   await see(page.locator(".passage-results .hit").first())
   await page.getByLabel("Include BM25").check()
@@ -558,6 +625,23 @@ try {
   }
   await click("Publish BM25")
   await shown("Both methods are available. Return to search to compare results.")
+  if(live){
+    stage="saved stale version and cancellation"
+    await see(page.getByText(/Index stale\. Search includes/))
+    await click("Create saved index")
+    await click("Cancel build")
+    await click("Confirm cancel")
+    await click("Create saved index")
+    await click("Build one batch")
+    await see(page.getByText(/7 of 7 complete/))
+    await click("Publish saved index")
+    await click("Confirm publish")
+    await see(page.getByText(/Epoch 2 .*7 of 7 files covered/))
+    stage="saved rollback with one stale member"
+    await click("Roll back index")
+    await click("Confirm rollback")
+    await see(page.getByText(/Epoch 3 .*6 of 7 files covered/))
+  }
   stage = "inventory and focus"
   const long = "x".repeat(145) + ".txt"
   await upload([sample(long, "obsoletefruit"), sample("Other.txt", "新芽記録 🌱 采摘指南。\n新芽記録 🌱 采摘指南。")])
@@ -601,14 +685,24 @@ try {
   await unlock()
   await see(page.locator(".inventory .file-entry").nth(7))
   assert.equal(await page.locator(".inventory .file-entry").count(), 8)
+  if(live) await see(page.getByText(/Epoch 3 .*6 of 8 files covered/))
   stage = "clear queued files when changing destination"
   await choose([sample("Pending.txt", "pending")])
   await see(button("Import 1 file"))
   const destination = page.getByLabel("Destination")
   const previous = await destination.inputValue()
+  if(!live) control.lateIndex=true
   await destination.selectOption("")
   await destination.selectOption(previous)
   await see(page.locator(".inventory .file-entry").nth(7))
+  if(!live){
+    await destination.selectOption("")
+    control.lateIndex=false
+    await page.waitForTimeout(510)
+    assert.equal(await button("Refresh index").count(),0)
+    await destination.selectOption(previous)
+    await see(page.locator(".inventory .file-entry").nth(7))
+  }
   assert.equal(await button("Import 1 file").count(), 0)
   if (!live) {
     stage = "lost response"
@@ -665,6 +759,10 @@ try {
     await see(button("Open citation 1"))
     await writeFile(input.barrier, "", { flag:"wx" })
     await click("Open citation 1")
+    await see(page.getByRole("alert"))
+    assert.equal(await page.locator(".claim,article,.hit").count(), 0)
+    stage="saved search after revocation"
+    await click("Search saved index")
     await see(page.getByRole("alert"))
     assert.equal(await page.locator(".claim,article,.hit").count(), 0)
   }
