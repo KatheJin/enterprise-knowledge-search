@@ -114,18 +114,32 @@ def words(value):
                 )
 
 
+_MODIFIER = re.compile(
+    r"warranty|service|operating|running|rated|storage|annual|maximum|minimum|nominal|"
+    r"working|total|expected|average|unit|net|gross|shelf|initial|extended|validity"
+)
+
+
+def owner_size(phrase):
+    """Strip the head noun and attributive modifiers, never a numbered identifier."""
+    end = len(phrase) - 1
+    while end > 0 and _MODIFIER.fullmatch(phrase[end - 1]):
+        end -= 1
+    return end
+
+
 def requested_groups(question):
     pieces = [list(words(_QUESTION.sub(" ", s.strip(" ?？")))) for s in _LINKS.split(question)]
     pieces = [p for p in pieces if p]
     if len(pieces) < 2:
-        return [set(p) for p in pieces]
+        return pieces
     # Bind elliptical coordinated nouns to the named subject. Two independently
     # specified noun phrases keep separate owners, even across documents.
     first = pieces[0]
     if len(first) > 1:
         for p in pieces[1:]:
-            if len(p) == 1:
-                p[:0] = first[:-1]
+            if not owner_size(p):
+                p[:0] = first[: owner_size(first)]
     elif "の" in first[0]:
         owner = first[0].rsplit("の", 1)[0]
         for p in pieces[1:]:
@@ -140,12 +154,29 @@ def requested_groups(question):
                     p[0] = owner + p[0]
     elif len(pieces[-1]) > 1 and _ATTRIBUTE.fullmatch(first[0]):
         first.extend(pieces[-1][1:])
-    return [set(p) for p in pieces]
+    return pieces
+
+
+def bound(group, clause):
+    """Coordinated properties require an ordered subject phrase in one clause."""
+    if not clause or len(clause) < len(group):
+        return False
+    return all(
+        token == expected or "\u3040" <= expected[0] <= "\u9fff" and token.startswith(expected)
+        for expected, token in zip(group, clause, strict=False)
+    )
+
+
+def covers_phrase(phrases, text):
+    if len(phrases) < 2:
+        return False
+    return any(bound(phrase, list(words(c))) for c in _CLAUSES.split(text) for phrase in phrases)
 
 
 def relevant(question, candidates, *, dense=False):
     """Require coverage of each requested group by evidence in the proposed response."""
-    groups = requested_groups(question)
+    phrases = requested_groups(question)
+    groups = [set(p) for p in phrases]
     if not groups:
         return []
     bare_topic = question.isascii() and question.isalpha() and not _ATTRIBUTE.search(question)
@@ -161,8 +192,12 @@ def relevant(question, candidates, *, dense=False):
             continue
         if _WHEN.search(question) and not _TIME.search(sentence):
             continue
-        clauses = [set(words(c)) for c in ([sentence] if topic_query else _CLAUSES.split(sentence))]
+        clauses = [
+            list(words(c)) for c in ([sentence] if topic_query else _CLAUSES.split(sentence))
+        ]
         for n, group in enumerate(groups):
+            if len(groups) > 1 and not any(bound(phrases[n], c) for c in clauses):
+                continue
             present = max(
                 (
                     {

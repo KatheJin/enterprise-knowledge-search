@@ -35,9 +35,21 @@ def physical(*lines):
     return Synthetic([body], pages)
 
 
+class Tied(Proposal):
+    """Maximize distractor exposure independently of the question words."""
+
+    def embed(self, items, deadline):
+        return [[1, 0] for _ in items]
+
+    def generate(self, question, excerpts, deadline):
+        # The provider cannot cite a source excluded by the sparse candidate gate.
+        visible = [q for q in self.quotes if any(q in text for text in excerpts)]
+        return Proposal(visible).generate(question, excerpts, deadline)
+
+
 def check(src, q, mode, quotes, expected, dense=False):
     req = PassageQuery(corpus=src.scope[2], query=q, profile=DENSE if dense else SPARSE)
-    got = GroundedSearch(Proposal(quotes), lambda: None).run(
+    got = GroundedSearch(Tied(quotes), lambda: None).run(
         src, req, mode=mode, verify_session=lambda: None
     )
     assert got["status"] == (
@@ -78,3 +90,85 @@ def test_page_controls(mode):
     parsed = LocalFile("sample.pdf", pdf()).parse()
     both = [parsed.body[p["start"] : p["end"]].strip() for p in parsed.positions]
     check(Synthetic([parsed.body], parsed.positions), "map irrigation", mode, both, both)
+
+
+OWNERS = [
+    (
+        "Pump price and " + attr,
+        "Pump price and boiler " + attr,
+        "Pump price is $23.",
+        "Pump " + attr + " is " + value,
+        "Boiler " + attr + " is " + value,
+    )
+    for attr, value in [
+        ("warranty period", "two years."),
+        ("service life", "two years."),
+        ("operating temperature", "60 degrees."),
+    ]
+] + [
+    (
+        "电机重量和颜色",
+        "电机重量和发电机颜色",
+        "电机重量为23公斤。",
+        "电机颜色为绿色。",
+        "发电机颜色为绿色。",
+    ),
+    (
+        "歯車の重量と色",
+        "歯車の重量と小歯車の色",
+        "歯車の重量は9キロです。",
+        "歯車の色は青です。",
+        "小歯車の色は青です。",
+    ),
+    (
+        "Pump 2 price and service life",
+        "Pump 2 price and Pump 3 service life",
+        "Pump 2 price is $23.",
+        "Pump 2 service life is long.",
+        "Pump 3 service life is long.",
+    ),
+]
+
+
+@pytest.mark.parametrize("idx", range(len(OWNERS)))
+@pytest.mark.parametrize("mode", ["extract", "ask"])
+@pytest.mark.parametrize("dense", [False, True])
+def test_owner(idx, mode, dense):
+    q, explicit, first, correct, wrong = OWNERS[idx]
+    for query, second, ok in [(q, wrong, False), (q, correct, True), (explicit, wrong, True)]:
+        for src in [
+            Synthetic([first + " " + second]),
+            Synthetic([second + " Interlude. " + first]),
+            physical(first, second),
+            Synthetic([second, first]),
+        ]:
+            check(src, query, mode, [first, second], [first, second] if ok else [], dense)
+        line = first[:-1] + "; " + second
+        check(Synthetic([line]), query, mode, [line], [line] if ok else [], dense)
+
+
+def test_reject_entire_proposal_when_extra_quote_splits_a_soft_line():
+    from eks.grounded import cited_sentence
+    from eks.passages import passages
+    from experiments.workbench.review_quality import CASES, FirstSentence, Orchard
+
+    class Trace(FirstSentence):
+        def generate(self, question, excerpts, deadline):
+            self.offered = super().generate(question, excerpts, deadline)
+            return self.offered
+
+    model = Trace()
+    src = Orchard()
+    q = PassageQuery(corpus=src.scope[2], query=CASES[4].query, profile=SPARSE)
+    got = GroundedSearch(model, lambda: None).run(src, q, mode="ask", verify_session=lambda: None)
+    assert got["status"] == "insufficient" and not got["claims"]
+    rejected = []
+    parts = passages(src.docs)
+    for c in model.offered["claims"]:
+        hit = got["hits"][c["source"] - 1]
+        part = next(
+            p for p in parts if p.document == hit["document_id"] and p.start == hit["start"]
+        )
+        if not cited_sentence(c["answer"], c["quote"], part, part.text.index(c["quote"])):
+            rejected.append("\n" in part.text and part.text.startswith(c["quote"]))
+    assert 0 < len(rejected) < len(model.offered["claims"]) and all(rejected)

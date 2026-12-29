@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from eks import bm25
 from eks.authorization import AccessDenied
-from eks.evidence_text import relevant, spans, supports
+from eks.evidence_text import covers_phrase, relevant, requested_groups, spans, supports
 from eks.local_models import local_headroom
 from eks.passages import (
     DENSE,
@@ -383,9 +383,14 @@ class GroundedSearch:
         if dense:
             return [score if score >= 0.40 else 0.0 for score in scores]
         required = set(terms(question))
+        phrases = requested_groups(question)
         return [
             score
-            if required and len(required.intersection(terms(part.text))) / len(required) >= 0.35
+            if required
+            and (
+                len(required.intersection(terms(part.text))) / len(required) >= 0.35
+                or covers_phrase(phrases, part.text)
+            )
             else 0.0
             for part, score in zip(parts, scores, strict=True)
         ]
