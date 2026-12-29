@@ -1,0 +1,183 @@
+"""Compare sampler and worker progress on generated work. No inference or model files."""
+
+import json
+import multiprocessing
+import os
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from shutil import disk_usage
+
+FRESH = 2.0
+FLOOR = 2048
+TICK = 0.05
+
+
+def available():
+    if os.name == "nt":
+        from tools.ingest_resources import windows_memory
+
+        return windows_memory() // 2**20
+    fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+    return int(fields["MemAvailable"].split()[0]) // 1024
+
+
+@dataclass
+class Watch:
+    external: float
+    internal: float
+    progress: float
+    deadline: float
+    failure: str = ""
+
+    def stop(self, reason):
+        self.failure = self.failure or reason
+
+    def observe(self, now, memory):
+        if memory < FLOOR:
+            self.stop("memory")
+        if now - self.external > FRESH:
+            self.stop("observer_gap")
+        if now - self.internal > FRESH:
+            self.stop("sampler_gap")
+        if now - self.progress > FRESH:
+            self.stop("no_progress")
+        if now > self.deadline:
+            self.stop("timeout")
+        self.external = now
+
+
+def workload(channel, ending, case):
+    lock = threading.Lock()
+    done = threading.Event()
+
+    def send(kind):
+        with lock:
+            channel.send((kind, time.monotonic()))
+
+    def sample():
+        try:
+            while not done.is_set():
+                if available() < FLOOR:
+                    send("memory")
+                    return
+                send("sample")
+                if case == "lost":
+                    send("monitor_exit")
+                    return
+                if case == "slow":
+                    done.wait(FRESH + 0.3)
+                done.wait(TICK)
+        except Exception:
+            send("sample_error")
+
+    worker = threading.Thread(target=sample)
+    send("ready")
+    worker.start()
+    try:
+        start = time.monotonic()
+        send("work")
+        while time.monotonic() - start < FRESH + 0.4 and not ending.wait(TICK):
+            if case == "paused":
+                continue
+            sum(i * i for i in range(500))
+            send("work")
+    finally:
+        done.set()
+        worker.join(timeout=1)
+        send("monitor_exit" if worker.is_alive() else "done")
+        channel.close()
+
+
+def compare(case="normal"):
+    if case not in ("normal", "paused", "slow", "lost", "cancel"):
+        raise ValueError
+    initial = available()
+    if initial < FLOOR + 256 or os.name == "nt" and disk_usage(".").free < 31 * 2**30:
+        raise RuntimeError("Insufficient reserve")
+    ctx = multiprocessing.get_context("spawn")
+    ending = ctx.Event()
+    rx, tx = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=workload, args=(tx, ending, case))
+    child.start()
+    tx.close()
+    start = time.monotonic()
+    state = Watch(start, start, start, start + 10)
+    inner = outer = work = 0
+    peak = [0.0, 0.0, 0.0]
+    minimum = initial
+    ready = done = False
+    try:
+        while not done and not state.failure:
+            if rx.poll(TICK):
+                try:
+                    kind, at = rx.recv()
+                except EOFError:
+                    state.stop("worker_exit")
+                    break
+                if kind == "ready":
+                    ready = True
+                elif kind == "sample":
+                    inner += 1
+                    peak[1] = max(peak[1], at - state.internal)
+                    if at - state.internal > FRESH:
+                        state.stop("sampler_gap")
+                    state.internal = at
+                elif kind == "work":
+                    work += 1
+                    peak[2] = max(peak[2], at - state.progress)
+                    if at - state.progress > FRESH:
+                        state.stop("no_progress")
+                    state.progress = at
+                elif kind == "done":
+                    done = True
+                else:
+                    state.stop(kind)
+            memory = available()
+            minimum = min(minimum, memory)
+            now = time.monotonic()
+            outer += 1
+            for i, t in enumerate([state.external, state.internal, state.progress]):
+                peak[i] = max(peak[i], now - t)
+            state.observe(now, memory)
+            if case == "cancel" and ready:
+                state.stop("cancelled")
+    except Exception:
+        state.stop("observer_error")
+    finally:
+        ending.set()
+        child.join(timeout=3)
+        if child.is_alive():
+            state.stop("cleanup_timeout")
+            child.terminate()
+            child.join(timeout=2)
+        rx.close()
+    clean = not child.is_alive() and child.exitcode == 0
+    if not clean or not (done and ready and inner and work):
+        state.stop("incomplete")
+    return dict(
+        case=case,
+        accepted=not state.failure,
+        reason=state.failure,
+        clean=clean,
+        external=outer,
+        internal=inner,
+        progress=work,
+        max_gap_ms=[round(1000 * t) for t in peak],
+        elapsed_ms=round(1000 * (time.monotonic() - start)),
+        available_min_mib=minimum,
+    )
+
+
+if __name__ == "__main__":
+    for scenario in ("normal", "paused", "slow", "lost", "cancel"):
+        result = compare(scenario)
+        print(json.dumps(result))
+        if not result["clean"] or result["reason"] in (
+            "memory",
+            "observer_gap",
+            "observer_error",
+            "sample_error",
+        ):
+            raise SystemExit(1)

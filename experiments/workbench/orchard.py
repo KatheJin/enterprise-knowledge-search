@@ -58,3 +58,18 @@ class Orchard:
             doc = docs[p.document]
             if doc.version != p.version or doc.body[p.start : p.end] != p.text:
                 raise ValueError("Mismatched synthetic evidence")
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    from tempfile import mkdtemp
+
+    base = Path("artifacts")
+    base.mkdir(exist_ok=True)
+    if base.is_symlink() or base.resolve().parent != Path.cwd().resolve():
+        raise SystemExit("Choose an isolated checkout")
+    output = Path(mkdtemp(prefix="orchard-", dir=base))
+    for name, payload in release().items():
+        with (output / name).open("xb") as stream:
+            stream.write(payload)
+    print("Generated samples in artifacts/" + output.name)

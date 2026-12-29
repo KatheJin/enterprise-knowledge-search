@@ -16,17 +16,21 @@ def command(action, **fields):
 
 
 def test_separate_bm25_command():
-    assert command("publish_bm25").action == "publish_bm25"
+    reviewed = dict(fts_epoch=2, bm_epoch=0)
+    assert command("publish_bm25", **reviewed).action == "publish_bm25"
     assert command("publish").action == "publish"
     for extra in ({"profile": "bm25-en-v1"}, {"epoch": 1}, {"generation": str(uuid4())}):
         with pytest.raises(ValidationError):
             command("publish", **extra)
         with pytest.raises(ValidationError):
-            command("publish_bm25", **extra)
+            command("publish_bm25", **reviewed, **extra)
+    for bad in ({"fts_epoch": True}, {"bm_epoch": -1}, {"fts_epoch": 2**53}):
+        with pytest.raises(ValidationError):
+            command("publish_bm25", **(reviewed | bad))
 
 
 def test_detach_requires_confirmation_and_version():
-    valid = dict(document=str(uuid4()), expected=str(uuid4()), confirm="unlink")
+    valid = dict(document=str(uuid4()), expected=str(uuid4()), confirm="unlink", guard="a" * 64)
     assert command("remove", **valid).confirm == "unlink"
     for field in valid:
         with pytest.raises(ValidationError):
