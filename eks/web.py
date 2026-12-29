@@ -25,7 +25,7 @@ from eks.grounded import Busy, Changed, GroundedSearch, PrivateSource
 from eks.library import Assignment, Library
 from eks.local_library import BINDINGS, profile
 from eks.local_models import Models
-from eks.passages import DENSE, SPARSE, LimitReached, ModelUnavailable
+from eks.passages import DENSE, SPARSE, LimitReached, LowMemory, ModelUnavailable
 from eks.search import FTS, InvalidPage, SearchService
 from eks.search import Request as Search
 from eks.services import DocumentService
@@ -231,7 +231,7 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
     def retrieve(body, request, mode):
         source = PrivateSource(library(), body.corpus)
         if (body.profile == DENSE and not models.embedding) or (mode == "ask" and not models.chat):
-            raise HTTPException(503, "Local model unavailable")
+            raise HTTPException(503, "model_disabled")
         try:
             return vectors.run(
                 source, body, mode=mode, verify_session=lambda: sessions.verify(request)
@@ -240,12 +240,12 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
             raise HTTPException(429, "Another vector request is running") from None
         except Changed:
             raise HTTPException(409, "Refresh the library before searching again") from None
+        except LowMemory:
+            raise HTTPException(503, "model_memory") from None
         except LimitReached:
             raise HTTPException(413, "Passage processing budget reached") from None
-        except ModelUnavailable:
-            raise HTTPException(
-                503, "Local model unavailable or output could not be verified"
-            ) from None
+        except ModelUnavailable as exc:
+            raise HTTPException(503, exc.code) from None
 
     @routes.post("/vector/search")
     def vector_search(body: PassageQuery, request: Request):

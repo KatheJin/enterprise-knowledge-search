@@ -48,11 +48,19 @@ class Create(Command):
 
 
 class Publish(Command):
-    action: Literal["publish", "publish_bm25"]
+    action: Literal["publish"]
     corpus: UUID
 
 
+class PublishBM25(Command):
+    action: Literal["publish_bm25"]
+    corpus: UUID
+    fts_epoch: int = Field(ge=0, le=2**53 - 1)
+    bm_epoch: int = Field(ge=0, le=2**53 - 1)
+
+
 class Upload(Command):
+    guard: str = Field(pattern="^[a-f0-9]{64}$")
     action: Literal["upload"]
     corpus: UUID
     name: str = Field(min_length=1, max_length=160)
@@ -61,6 +69,7 @@ class Upload(Command):
 
 
 class Remove(Command):
+    guard: str = Field(pattern="^[a-f0-9]{64}$")
     action: Literal["remove"]
     corpus: UUID
     document: UUID
@@ -69,7 +78,9 @@ class Remove(Command):
 
 
 Commands = TypeAdapter(
-    Annotated[Unlock | Create | Publish | Upload | Remove, Field(discriminator="action")]
+    Annotated[
+        Unlock | Create | Publish | PublishBM25 | Upload | Remove, Field(discriminator="action")
+    ]
 )
 
 
@@ -125,7 +136,7 @@ class Operator:
             self.guard()
             enable(self.auth.settings, self.folder, corpus)
             return dict(status="created", corpus=str(corpus))
-        if isinstance(command, Publish):
+        if isinstance(command, (Publish, PublishBM25)):
             try:
                 return publish(
                     self.auth,
@@ -133,6 +144,9 @@ class Operator:
                     command.corpus,
                     self.guard,
                     bm25=command.action == "publish_bm25",
+                    epochs=(command.fts_epoch, command.bm_epoch)
+                    if isinstance(command, PublishBM25)
+                    else None,
                 )
             except InvalidBuild:
                 return dict(status="failed", error="publication_rejected")
@@ -150,12 +164,18 @@ class Operator:
                 files.source,
                 command.document,
                 command.expected,
+                command.guard,
             )
             return dict(status="removed")
         try:
             file = LocalFile(command.name, base64.b64decode(command.data, validate=True))
             return files.put(
-                self.auth, file, self.guard, reader=reader.actor, expected=command.expected
+                self.auth,
+                file,
+                self.guard,
+                reader=reader.actor,
+                expected=command.expected,
+                review=command.guard,
             )
         except StaleFile:
             return dict(status="failed", error="stale_version")

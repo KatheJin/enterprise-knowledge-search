@@ -80,7 +80,7 @@ class CorpusService:
         except SQLAlchemyError:
             raise AccessDenied() from None
 
-    def remove_file(self, actor, reader, corpus_id, source, document_id, expected):
+    def remove_file(self, actor, reader, corpus_id, source, document_id, expected, review):
         if actor.tenant_id != reader.tenant_id or not all(
             isinstance(x, UUID) for x in (source, document_id, expected)
         ):
@@ -88,7 +88,19 @@ class CorpusService:
         try:
             with self.authorization.authorized(actor, corpus_id, "import") as db:
                 bind_identity(db, reader, corpus_id)
-                db.execute(text("SELECT library.pin_reader(NULL,NULL)"))
+                key = db.scalar(
+                    text("""
+                    SELECT external_id FROM eks.document
+                    WHERE tenant_id=:t AND source_id=:s AND document_id=:d
+                """),
+                    dict(t=reader.tenant_id, s=source, d=document_id),
+                )
+                if not key or "/" in key:
+                    raise AccessDenied()
+                db.execute(text("SELECT library.pin_reader(:src,:ext)"), dict(src=source, ext=key))
+                # Hold the target document, membership and reader through detach.
+                if not review or db.scalar(text("SELECT library.file_guard()")) != review:
+                    raise AccessDenied()
                 bind_identity(db, actor, corpus_id)
                 db.execute(
                     text("SELECT library.detach_file(:src,:doc,:expected)"),
@@ -111,6 +123,7 @@ class CanonicalWriteService:
         original: bool = False,
         reader: Identity | None = None,
         expected: UUID | None = None,
+        review: str | None = None,
     ) -> ImportResult:
         try:
             with self.authorization.authorized(actor, corpus_id, "import") as session:
@@ -129,6 +142,11 @@ class CanonicalWriteService:
                     bind_identity(session, reader, corpus_id)
                     params = dict(src=item.source_id, ext=item.external_id, t=reader.tenant_id)
                     session.execute(text("SELECT library.pin_reader(:src,:ext)"), params)
+                    if (
+                        review is not None
+                        and session.scalar(text("SELECT library.file_guard()")) != review
+                    ):
+                        raise StaleFile()
                     current = session.scalar(
                         text("""
                         SELECT v.version_id FROM eks.document d

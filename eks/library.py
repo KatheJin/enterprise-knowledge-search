@@ -136,7 +136,7 @@ class Library:
                 rows = (
                     db.execute(
                         text("""
-                    SELECT i.stamp,i.bm_state='ready' AS bm25,f.* FROM library.indexes() i
+                    SELECT i.stamp,library.file_guard() AS guard,i.bm_state='ready' AS bm25,f.* FROM library.indexes() i
                     LEFT JOIN library.files(:needle,CAST(:after AS uuid),:amount) f ON true
                     ORDER BY f.document_id
                 """),
@@ -175,18 +175,23 @@ class Library:
             raise InvalidPage()
         try:
             with self.auth.authorized(actor, corpus, "read") as db:
+                rows = db.execute(
+                    text("""
+                        SELECT library.file_guard() AS guard,d.external_id,v.version_id,v.revision
+                        FROM (SELECT 1) anchor LEFT JOIN eks.document d ON d.tenant_id=:t
+                            AND d.source_id=:src AND d.external_id=ANY(CAST(:names AS text[]))
+                        LEFT JOIN eks.document_version v ON v.tenant_id=d.tenant_id
+                            AND v.document_id=d.document_id AND v.revision=d.current_revision
+                    """),
+                    dict(t=actor.tenant_id, src=uuid5(corpus, "files"), names=names),
+                ).all()
+                if not rows[0].guard:
+                    raise AccessDenied()
                 versions = {
                     r.external_id: dict(version_id=r.version_id, revision=r.revision)
-                    for r in db.execute(
-                        text("""
-                        SELECT d.external_id,v.version_id,v.revision FROM eks.document d
-                        JOIN eks.document_version v USING(tenant_id,document_id)
-                        WHERE d.tenant_id=:t AND d.source_id=:src AND v.revision=d.current_revision
-                          AND d.external_id=ANY(CAST(:names AS text[]))
-                    """),
-                        dict(t=actor.tenant_id, src=uuid5(corpus, "files"), names=names),
-                    )
+                    for r in rows
+                    if r.version_id
                 }
-                return [versions.get(n) for n in names]
+                return dict(guard=rows[0].guard, items=[versions.get(n) for n in names])
         except SQLAlchemyError:
             raise AccessDenied() from None

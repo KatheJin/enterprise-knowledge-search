@@ -4,6 +4,7 @@ import { Failure, request, type Corpus, type Session } from "./api"
 
 type Version = { version_id: string; revision: number }
 type Item = Version & {
+  guard: string
   document_id: string
   name: string
   fts: boolean
@@ -11,7 +12,7 @@ type Item = Version & {
   at_root: boolean
 }
 type List = { items: Item[]; cursor: string | null }
-type Row = { file: File; before: Version | null; result?: Result }
+type Row = { file: File; before: Version | null; guard: string; result?: Result }
 export type Result = {
   status: string
   corpus?: string
@@ -23,9 +24,10 @@ export type Result = {
 export type Action =
   | { action: "create"; name: string }
   | { action: "unlock" }
-  | { action: "upload"; name: string; data: string; expected: string | null }
-  | { action: "remove"; document: string; expected: string; confirm: "unlink" }
-  | { action: "publish" | "publish_bm25" }
+  | { action: "upload"; name: string; data: string; expected: string | null; guard: string }
+  | { action: "remove"; document: string; expected: string; confirm: "unlink"; guard: string }
+  | { action: "publish" }
+  | { action: "publish_bm25"; fts_epoch: number; bm_epoch: number }
 type Props = {
   id: string
   session: Session
@@ -127,11 +129,12 @@ export function Files({ id, session, busy, run, send, close }: Props) {
       return
     }
     try {
-      const before = await request<(Version | null)[]>(endpoint(id) + "/review", session.token, {
+      const review = await request<{ guard: string; items: (Version | null)[] }>(endpoint(id) + "/review", session.token, {
         names: files.map((f) => f.name),
       })
-      if (before.length !== files.length) throw new Failure(500)
-      setRows(files.map((file, i) => ({ file, before: before[i] })))
+      check()
+      if (!review.guard || review.items.length !== files.length) throw new Failure(500)
+      setRows(files.map((file, i) => ({ file, before: review.items[i], guard: review.guard })))
     } catch (e) {
       if (e instanceof Failure && e.status === 422)
         setWarning(
@@ -164,6 +167,7 @@ export function Files({ id, session, busy, run, send, close }: Props) {
             name: row.file.name,
             data,
             expected: row.before?.version_id ?? null,
+            guard: row.guard,
           })
           if (
             reply.status !== "failed" &&
@@ -185,7 +189,7 @@ export function Files({ id, session, busy, run, send, close }: Props) {
       if (alive.current) await refresh()
     }
   }
-  async function publish(method: Operation) {
+  async function publish(method: Operation, reviewed = info) {
     check()
     setPhase("Building and publishing " + method)
     const record = (value: string) => setLast((prev) => ({ ...prev, [method]: value }))
@@ -193,10 +197,15 @@ export function Files({ id, session, busy, run, send, close }: Props) {
     let result: Result
     let status: Corpus | undefined
     try {
-      result = await send({ action: method === "FTS" ? "publish" : "publish_bm25" })
+      if (!reviewed || reviewed.id !== id) throw new Failure(409)
+      result = await send(method === "FTS" ? { action: "publish" } : {
+        action: "publish_bm25",
+        fts_epoch: reviewed.epoch,
+        bm_epoch: reviewed.bm_epoch,
+      })
       if (result.status === "failed") {
         record("Build rejected")
-        return false
+        return
       }
       if (result.status !== "published" || !result.epoch || !result.documents)
         throw new Failure(500)
@@ -210,20 +219,20 @@ export function Files({ id, session, busy, run, send, close }: Props) {
     }
     if (method === "FTS" && status) {
       check()
-      return status.id === id && status.epoch === result.epoch && status.can_build_bm25
+      if (status.id === id && status.epoch === result.epoch &&
+          status.bm_epoch === reviewed?.bm_epoch && status.can_build_bm25) return status
     }
-    return true
   }
   async function both() {
     setLast({ BM25: "Waiting for FTS" })
-    let ready = false
+    let ready: Corpus | undefined
     try {
       ready = await publish("FTS")
     } finally {
       if (!ready)
         setLast((prev) => ({ ...prev, BM25: "Skipped · verify the current FTS snapshot" }))
     }
-    if (ready) await publish("BM25")
+    if (ready) await publish("BM25", ready)
   }
   async function remove(item: Item) {
     setNotice("")
@@ -233,6 +242,7 @@ export function Files({ id, session, busy, run, send, close }: Props) {
         action: "remove",
         document: item.document_id,
         expected: item.version_id,
+        guard: item.guard,
         confirm: "unlink",
       })
       if (result.status !== "removed") throw new Failure(500)

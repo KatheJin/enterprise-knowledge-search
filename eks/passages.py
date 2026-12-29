@@ -29,6 +29,24 @@ class LimitReached(Exception):
 class ModelUnavailable(Exception):
     """Sanitized local inferencing failure."""
 
+    code = "model_invalid"
+
+
+class MissingModel(ModelUnavailable):
+    code = "model_missing"
+
+
+class Offline(ModelUnavailable):
+    code = "model_offline"
+
+
+class InvalidCitation(ModelUnavailable):
+    code = "citation_invalid"
+
+
+class LowMemory(LimitReached):
+    pass
+
 
 @dataclass(frozen=True, repr=False)
 class Document:
@@ -252,3 +270,34 @@ def rank(parts, scores, top_k, lexical=None, *, query="", strict=False):
         if doc in fusion or doc in candidates:
             fusion[doc] = fusion.get(doc, 0) + 1 / (60 + i)
     return [(best[d][0], fusion[d]) for d in sorted(fusion, key=lambda d: (-fusion[d], d))[:top_k]]
+
+
+def evidence_rank(parts, scores, top_k, lexical, query):
+    """Keep document fusion, then share a document's score across its best spans."""
+    top = rank(parts, scores, top_k, lexical, query=query, strict=True)
+    weights = {p.document: score for p, score in top}
+    peaks = {}
+    for p, score in zip(parts, scores, strict=True):
+        peaks[p.document] = max(score, peaks.get(p.document, 0))
+    candidates = [
+        (p, weights[p.document] * (score / peaks[p.document]))
+        for p, score in zip(parts, scores, strict=True)
+        if score > 0 and p.document in weights
+    ]
+    selected = []
+    for p, score in sorted(
+        candidates, key=lambda pair: (-pair[1], pair[0].document, pair[0].start)
+    ):
+        if any(
+            p.text == q.text
+            or (
+                p.document == q.document
+                and min(p.end, q.end) - max(p.start, q.start) >= min(len(p.text), len(q.text)) / 2
+            )
+            for q, _ in selected
+        ):
+            continue
+        selected.append((p, score))
+        if len(selected) == top_k:
+            break
+    return selected

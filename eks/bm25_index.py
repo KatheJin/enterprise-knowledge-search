@@ -43,7 +43,7 @@ class BM25Index:
             dict(**self.scope, g=g, action=action, epoch=epoch),
         )
 
-    def capture(self):
+    def capture(self, *, epochs=None):
         p = dict(**self.scope, g=uuid4(), fts=RECIPE, recipe=PROFILE, analyzer=ANALYZER, k1=K1, b=B)
         with self.session(consistent=True) as db:
             db.execute(
@@ -54,7 +54,7 @@ class BM25Index:
             )
             snapshot = db.execute(
                 text("""
-                SELECT x.snapshot_id,x.documents,x.digest,b.epoch FROM lex.slot s
+                SELECT x.snapshot_id,x.documents,x.digest,b.epoch,s.epoch AS fts_epoch FROM lex.slot s
                 JOIN lex.generation g ON (g.tenant_id,g.corpus_id,g.generation_id)=(s.tenant_id,s.corpus_id,s.active)
                 JOIN lex.snapshot x ON (x.tenant_id,x.corpus_id,x.snapshot_id)=(g.tenant_id,g.corpus_id,g.snapshot_id)
                 JOIN bm25.slot b ON (b.tenant_id,b.corpus_id)=(s.tenant_id,s.corpus_id)
@@ -65,6 +65,8 @@ class BM25Index:
             ).one_or_none()
             if not snapshot or snapshot.documents > MAX_DOCUMENTS:
                 raise InvalidBuild("A current published snapshot within budget is required")
+            if epochs is not None and (snapshot.fts_epoch, snapshot.epoch) != epochs:
+                raise InvalidBuild("Reviewed serving epochs changed")
             p.update(s=snapshot.snapshot_id, n=snapshot.documents, epoch=snapshot.epoch)
             db.execute(
                 text("""INSERT INTO bm25.generation
@@ -240,7 +242,15 @@ class BM25Index:
         if not valid:
             raise InvalidBuild("BM25 coverage mismatch")
 
-    def switch(self, generation: UUID, expected_epoch: int, *, rollback=False, authorize=None):
+    def switch(
+        self,
+        generation: UUID,
+        expected_epoch: int,
+        *,
+        rollback=False,
+        authorize=None,
+        fts_epoch=None,
+    ):
         p = dict(**self.scope, g=generation, epoch=expected_epoch, rollback=rollback)
         with self.session() as db:
             self.validate(db, p)
@@ -253,9 +263,10 @@ class BM25Index:
                     JOIN bm25.generation g ON (g.tenant_id,g.corpus_id,g.snapshot_id)
                         =(x.tenant_id,x.corpus_id,x.snapshot_id)
                     WHERE s.tenant_id=:t AND s.corpus_id=:c AND g.generation_id=:g
+                      AND s.epoch=coalesce(CAST(:fts_epoch AS bigint),s.epoch)
                     FOR SHARE OF s
                 """),
-                    p,
+                    dict(p, fts_epoch=fts_epoch),
                 ):
                     raise InvalidBuild("Published snapshot changed")
                 authorize(db)

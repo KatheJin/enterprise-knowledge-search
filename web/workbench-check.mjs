@@ -1,7 +1,7 @@
 // Generated samples only. In live mode the test fixture owns a fresh loopback socket.
 import { chromium } from "playwright-core"
 import { randomBytes, randomUUID } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -63,6 +63,7 @@ const summary = {
 }
 let created = false
 const entries = new Map()
+let guard = secret()
 async function simulate(route, url) {
   const req = route.request()
   const path = url.pathname
@@ -90,6 +91,7 @@ async function simulate(route, url) {
       return send({ corpus: summary.id, status: "created" })
     }
     if (data.action === "upload") {
+      if (data.guard !== guard) return error(409)
       control.upload++
       if (control.delay) await new Promise((resolve) => setTimeout(resolve, 600))
       if (data.name === "Damaged.pdf") return send({ status: "failed", error: "invalid_pdf" })
@@ -99,6 +101,7 @@ async function simulate(route, url) {
       entries.set(data.name, {
         document_id: old?.document_id ?? randomUUID(),
         version_id: randomUUID(),
+        guard,
         name: data.name,
         data: data.data,
         revision,
@@ -112,10 +115,15 @@ async function simulate(route, url) {
       return send({ status: "saved", revision })
     }
     if (data.action === "remove") {
+      if (data.guard !== guard) return error(409)
       for (const [k, v] of entries) if (v.version_id === data.expected) entries.delete(k)
+      guard = secret()
+      for (const v of entries.values()) v.guard = guard
       return send({ status: "removed" })
     }
-    if (data.action === "publish_bm25" && control.fail) return send({ status: "failed" })
+    if (data.action === "publish_bm25" &&
+        (control.fail || data.fts_epoch !== summary.epoch || data.bm_epoch !== summary.bm_epoch))
+      return send({ status: "failed" })
     const fts = data.action === "publish"
     if (fts && control.changed)
       return send({ status: "published", documents: entries.size, epoch: summary.epoch + 1 })
@@ -135,7 +143,7 @@ async function simulate(route, url) {
   summary.state = !summary.epoch ? "unbuilt" : summary.fresh ? "ready" : "stale"
   summary.bm_state = !summary.bm_epoch ? "unbuilt" : rows.every((v) => v.bm25) ? "ready" : "stale"
   if (path.endsWith("/index-status")) return send(summary)
-  if (path.endsWith("/review")) return send(data.names.map((n) => entries.get(n) ?? null))
+  if (path.endsWith("/review")) return send({ guard, items: data.names.map((n) => entries.get(n) ?? null) })
   if (path.endsWith("/files")) {
     const items = rows.filter((v) => v.name.includes(data.name))
     const offset = Number(data.cursor ?? 0)
@@ -158,6 +166,8 @@ async function simulate(route, url) {
     literal: { page: 2, start: at, end: at + 10, offset: at },
   }
   if (["/api/v1/vector/search", "/api/v1/extract", "/api/v1/ask"].includes(path)) {
+    if (control.slowAnswer) await new Promise((resolve) => setTimeout(resolve, 700))
+    if (control.reason) return route.fulfill({status:503,json:{detail:control.reason}})
     if (control.deny) return error(403)
     const status = path.endsWith("/ask")
       ? "answered"
@@ -181,13 +191,16 @@ async function simulate(route, url) {
       start: at,
       end: at + 10,
     }
+    const dual = data.query === "map irrigation"
+    const other = { ...passage, page:1, start:2, end:17, quote:"spring planting" }
+    const second = { source:2, quote:other.quote, answer:other.quote, start:2, end:17 }
     return send({
       status,
       profile: data.profile,
       hybrid: data.hybrid,
       passages: 2,
-      hits: [passage],
-      claims: status === "search" ? [] : [claim],
+      hits: dual ? [passage, other] : [passage],
+      claims: status === "search" ? [] : dual ? [claim, second] : [claim],
     })
   }
   if (path.endsWith("/search")) {
@@ -210,8 +223,8 @@ async function simulate(route, url) {
     file: {
       format: "pdf",
       positions: [
-        { number: 1, start: 0, end: at - 2 },
-        { number: 2, start: at, end: Array.from(body).length },
+        { unit: "page", number: 1, start: 0, end: at - 2 },
+        { unit: "page", number: 2, start: at, end: Array.from(body).length },
       ],
     },
   })
@@ -378,9 +391,27 @@ try {
   assert.match(await page.locator("article mark").innerText(), /irrigation/i)
   assert.equal(await page.getByLabel("PDF page", { exact: true }).inputValue(), "1")
   await click("Back to results")
+  stage = "two distinct PDF pages in one answer"
+  await question.fill("map irrigation")
+  await click("Extract quotes")
+  await see(button("Open citation 2"))
+  const pages = []
+  for (const index of [1,2]) {
+    await click("Open citation " + index)
+    await see(page.locator("article mark"))
+    const pageIndex = await page.getByLabel("PDF page", { exact:true }).inputValue()
+    pages.push(pageIndex)
+    assert.match(await page.locator("article mark").innerText(),pageIndex === "0" ? /planting/ : /irrigation/)
+    await click("Back to results")
+  }
+  assert.deepEqual(pages.sort(), ["0","1"])
+  await question.fill("irrigation")
   await page.setViewportSize({ width: 1360, height: 920 })
   if (live) {
     assert.ok(await button("Ask AI").isDisabled())
+    await question.fill("absentunicorn")
+    await click("Extract quotes")
+    await see(page.getByText(/Not enough supporting evidence/))
   } else {
     stage = "local model response fixture"
     await page.getByLabel("Vectors", { exact: true }).selectOption("local-dense-v1")
@@ -391,6 +422,19 @@ try {
     await click("Open citation 1")
     await see(page.locator("article mark"))
     await click("Back to results")
+    stage = "cancel and discard delayed generation"
+    control.slowAnswer = true
+    await click("Ask AI")
+    await click("Cancel request")
+    control.slowAnswer = false
+    await page.waitForTimeout(750)
+    assert.equal(await page.locator(".claim").count(), 0)
+    for (const [reason, text] of [["model_missing",/model is missing/],["model_offline",/service offline/],["model_memory",/Not enough memory/],["citation_invalid",/citation could not/]]) {
+      control.reason = reason
+      await click("Ask AI")
+      await see(page.getByRole("alert").filter({hasText:text}))
+    }
+    control.reason = ""
     control.deny = true
     await click("Ask AI")
     await see(page.getByRole("alert"))
@@ -420,7 +464,7 @@ try {
   await shown("Both methods are available. Return to search to compare results.")
   stage = "inventory and focus"
   const long = "x".repeat(145) + ".txt"
-  await upload([sample(long, "first"), sample("Other.txt", "second")])
+  await upload([sample(long, "obsoletefruit"), sample("Other.txt", "新芽記録 🌱 采摘指南。\n新芽記録 🌱 采摘指南。")])
   await shown("2 accepted · 0 failed")
   await click("Next files")
   await click("Previous files")
@@ -441,11 +485,35 @@ try {
   await picker.waitFor({ state: "attached" })
   await page.keyboard.press("Escape")
   await see(page.getByRole("heading", { name: label, exact: true }))
+  if (live) {
+    stage = "removed and superseded text, repeated Unicode evidence"
+    await click("Vector & answers")
+    for (const q of ["obsoletefruit", "日本語"]) {
+      await question.fill(q)
+      await click("Find passages")
+      await see(page.getByText(/No matching passage/))
+    }
+    await question.fill("新芽記録 采摘指南")
+    await click("Extract quotes")
+    await click("Open citation 1")
+    await see(page.locator("article mark").filter({hasText:/新芽記録 🌱 采摘指南/}))
+    await click("Back to results")
+    await layout()
+  }
   stage = "reopen and reconcile"
   await login()
   await unlock()
   await see(page.locator(".inventory .file-entry").nth(7))
   assert.equal(await page.locator(".inventory .file-entry").count(), 8)
+  stage = "clear queued files when changing destination"
+  await choose([sample("Pending.txt", "pending")])
+  await see(button("Import 1 file"))
+  const destination = page.getByLabel("Destination")
+  const previous = await destination.inputValue()
+  await destination.selectOption("")
+  await destination.selectOption(previous)
+  await see(page.locator(".inventory .file-entry").nth(7))
+  assert.equal(await button("Import 1 file").count(), 0)
   if (!live) {
     stage = "lost response"
     control.lost = true
@@ -492,7 +560,18 @@ try {
     await see(page.getByLabel("Local access key"))
     control.expire = false
     await login()
-  } else await click("Close tools")
+  } else {
+    stage = "revoke after extraction before opening a citation"
+    await click("Close tools")
+    await click("Vector & answers")
+    await question.fill("irrigation")
+    await click("Extract quotes")
+    await see(button("Open citation 1"))
+    await writeFile(input.barrier, "", { flag:"wx" })
+    await click("Open citation 1")
+    await see(page.getByRole("alert"))
+    assert.equal(await page.locator(".claim,article,.hit").count(), 0)
+  }
   stage = "logout"
   await click("Sign out")
   await see(page.getByLabel("Local access key"))

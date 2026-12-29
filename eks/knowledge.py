@@ -37,7 +37,14 @@ class Files:
         return uuid5(self.corpus, NAMESPACE)
 
     def put(
-        self, auth: AuthorizationService, file: LocalFile, guard, *, reader=None, expected=None
+        self,
+        auth: AuthorizationService,
+        file: LocalFile,
+        guard,
+        *,
+        reader=None,
+        expected=None,
+        review=None,
     ):
         guard()
         start = perf_counter()
@@ -47,7 +54,13 @@ class Files:
         guard()
         start = perf_counter()
         saved = CanonicalWriteService(auth).ingest(
-            self.actor, self.corpus, item, original=True, reader=reader, expected=expected
+            self.actor,
+            self.corpus,
+            item,
+            original=True,
+            reader=reader,
+            expected=expected,
+            review=review,
         )
         return dict(
             status="restored" if saved.restored else "unchanged" if saved.replayed else "saved",
@@ -132,7 +145,9 @@ def enable(settings: Settings, folder: Path, corpus: UUID):
         return files
 
 
-def publish(auth: AuthorizationService, folder: Path, corpus: UUID, guard, *, bm25=False):
+def publish(
+    auth: AuthorizationService, folder: Path, corpus: UUID, guard, *, bm25=False, epochs=None
+):
     reader = private_reader(folder, corpus).actor
     writer = importer(folder, corpus).actor
     op = (BM25Index if bm25 else IndexOperator)(auth.settings, reader.tenant_id, corpus)
@@ -162,14 +177,15 @@ def publish(auth: AuthorizationService, folder: Path, corpus: UUID, guard, *, bm
 
     check()
     start = perf_counter()
-    build = op.capture()
+    build = op.capture(epochs=epochs) if epochs is not None else op.capture()
     check()
     if bm25:
         op.build(build.generation, check)
     else:
         op.build(build.generation)
     check()
-    op.switch(build.generation, build.epoch, authorize=authorize)
+    extra = {"fts_epoch": epochs[0]} if epochs is not None else {}
+    op.switch(build.generation, build.epoch, authorize=authorize, **extra)
     return dict(
         status="published",
         documents=build.documents,

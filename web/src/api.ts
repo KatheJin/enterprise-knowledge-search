@@ -68,7 +68,7 @@ export async function download(doc: Detail, corpus: string, token: string, activ
 }
 
 export class Failure extends Error {
-  constructor(public status: number) {
+  constructor(public status: number, public reason = "") {
     super(
       (
         {
@@ -103,7 +103,10 @@ export async function request<T>(
     },
     body: data ? JSON.stringify(data) : undefined,
   })
-  if (!response.ok) throw new Failure(response.status)
+  if (!response.ok) {
+    const detail = response.status === 503 ? (await response.json().catch(() => null))?.detail : ""
+    throw new Failure(response.status, typeof detail === "string" ? detail : "")
+  }
   return response.json()
 }
 

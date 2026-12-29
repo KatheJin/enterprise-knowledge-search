@@ -30,9 +30,14 @@ const DENSE = "local-dense-v1"
 
 function explain(e: unknown) {
   if (e instanceof Failure) {
+    if (e.reason === "model_disabled") return "Model access is off. Use TF-IDF and Extract quotes or configure a trusted offline model."
+    if (e.reason === "model_offline") return "Local model service offline or timed out. Check the offline service and try again."
+    if (e.reason === "model_missing") return "The selected model is missing. Check the installed tag with your operator."
+    if (e.reason === "model_memory") return "Not enough memory for the model. Free memory or choose TF-IDF with Extract quotes."
+    if (e.reason === "citation_invalid") return "The citation could not be verified. Use Extract quotes to inspect the source."
     if (e.status === 409) return "The library or model changed. Refresh before trying again."
     if (e.status === 413)
-      return "The local processing limit was reached. Try a smaller library or free some memory."
+      return "The input or processing time exceeded the limit. Try a smaller library or a shorter question."
     if (e.status === 503)
       return "The local model is unavailable or its answer could not be verified. Check the model and try again."
     if (e.status === 403) return "Access or index availability changed. Refresh your library."
@@ -50,6 +55,13 @@ export function PassageSearch({ corpus, token, expire }: Props) {
   const [detail, setDetail] = useState<Detail>()
   const [busy, setBusy] = useState("")
   const active = useRef(new AbortController())
+  const pending = useRef<AbortController | undefined>(undefined)
+  function cancel() {
+    pending.current?.abort()
+    reset()
+    setBusy("")
+    setError("Stopped waiting. A local model call already in progress may still finish.")
+  }
   function reset() {
     setResult(undefined)
     setError("")
@@ -87,7 +99,9 @@ export function PassageSearch({ corpus, token, expire }: Props) {
   async function run(action: Action) {
     if (blocked) return
     reset()
-    const signal = active.current.signal
+    const attempt = new AbortController()
+    pending.current = attempt
+    const signal = AbortSignal.any([active.current.signal, attempt.signal])
     setBusy(
       action === "ask"
         ? "Checking evidence and preparing an answer…"
@@ -117,7 +131,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         throw new Failure(409)
       if (!signal.aborted) setResult(next)
     } catch (e) {
-      failed(e)
+      if (!signal.aborted) failed(e)
     } finally {
       if (!signal.aborted) setBusy("")
     }
@@ -125,7 +139,9 @@ export function PassageSearch({ corpus, token, expire }: Props) {
   async function open(source: Source, claim?: Claim) {
     if (busy) return
     setBusy("Checking the current version…")
-    const signal = active.current.signal
+    const attempt = new AbortController()
+    pending.current = attempt
+    const signal = AbortSignal.any([active.current.signal, attempt.signal])
     try {
       const doc = await request<Detail>(
         "documents/" + source.document_id + "?corpus=" + corpus.id,
@@ -144,14 +160,14 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         Array.from(doc.body).slice(start, end).join("") !== quote ||
         (source.page !== null &&
           !doc.file?.positions.some(
-            (p) => p.number === source.page && p.start <= start && p.end >= end,
+            (p) => p.unit === "page" && p.number === source.page && p.start <= start && p.end >= end,
           ))
       )
         throw new Failure(409)
       if (!signal.aborted)
         setDetail({ ...doc, literal: { start, end, offset: 0, page: source.page } })
     } catch (e) {
-      failed(e)
+      if (!signal.aborted) failed(e)
     } finally {
       if (!signal.aborted) setBusy("")
     }
@@ -266,7 +282,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             : "Ask AI requires a configured local generator."}
         </p>
       )}
-      {busy && <p role="status">{busy}</p>}
+      {busy && <div className="row"><p role="status">{busy}</p><button onClick={cancel}>Cancel request</button></div>}
       {error && <p role="alert">{error}</p>}
       {result && (
         <div aria-live="polite" className="passage-results">
@@ -328,7 +344,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             <p className="rag-help">No matching passage. Try different terms.</p>
           )}
           {result.hits.map((s, i) => (
-            <button className="hit" key={s.document_id} disabled={!!busy} onClick={() => open(s)}>
+            <button className="hit" key={s.document_id + "/" + s.start} disabled={!!busy} onClick={() => open(s)}>
               <span className="rank">[{i + 1}]</span>
               <span className="hitText">
                 <strong>{s.name}</strong>

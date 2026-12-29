@@ -18,6 +18,7 @@ from uuid import UUID
 
 import pytest
 import uvicorn
+from sqlalchemy import text
 
 from eks.api import create_app
 from eks.authorization import AccessDenied, AuthorizationService
@@ -54,7 +55,7 @@ def companion(pipe, settings, folder):
 
 @pytest.mark.postgres
 @pytest.mark.skipif(os.environ.get("GITHUB_ACTIONS") != "true", reason="Disposable CI runner only")
-def test_live_workbench(project_db, tmp_path, monkeypatch, capfd):
+def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
     assert project_db.database == "eks_test"
     assert (ROOT / "web/dist/main.js").is_file()
     assert shutil.which("node")
@@ -62,10 +63,18 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd):
     folder.mkdir()
     secret = secrets.token_hex(32)
     key = operator_key(folder, pair=True)
+    barrier = tmp_path / "withdraw"
+    withdrawn = threading.Event()
 
     def assignments(settings):
         assert settings.database == "eks_test"
-        return tuple(private_reader(folder, UUID(hex=p.name[3:])) for p in folder.glob("kb_*"))
+        readers = tuple(private_reader(folder, UUID(hex=p.name[3:])) for p in folder.glob("kb_*"))
+        if barrier.exists() and not withdrawn.is_set():
+            assert len(readers) == 1
+            with as_owner(readers[0].actor.tenant_id) as db:
+                db.execute(text("UPDATE eks.corpus_grant SET can_read=false WHERE can_read"))
+            withdrawn.set()
+        return readers
 
     monkeypatch.setattr("eks.web.profile", assignments)
     ctx = multiprocessing.get_context("spawn")
@@ -100,6 +109,7 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd):
                 assert server.started
                 data = dict(
                     port=port,
+                    barrier=str(barrier),
                     password=secret,
                     operator=key.decode(),
                     files={
@@ -134,8 +144,34 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd):
                         "browser",
                     )
                     pytest.fail(stage[:100], pytrace=False)
+                assert withdrawn.is_set()
                 with capfd.disabled():
-                    print("Live workbench browser passed with isolated test PostgreSQL")
+                    print(
+                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation"
+                    )
+                simulated = subprocess.run(
+                    ["node", "web/workbench-check.mjs"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    timeout=120,
+                    env={
+                        k: v
+                        for k, v in os.environ.items()
+                        if k in {"PATH", "HOME", "LANG", "TMPDIR"}
+                    },
+                )
+                if simulated.returncode:
+                    stage = next(
+                        (
+                            s
+                            for s in simulated.stderr.decode(errors="ignore").splitlines()
+                            if s.startswith("Browser check stopped at ")
+                        ),
+                        "browser",
+                    )
+                    pytest.fail(stage[:100], pytrace=False)
+                with capfd.disabled():
+                    print("Simulated workbench browser passed with generated model responses")
             finally:
                 server.should_exit = True
                 thread.join(10)

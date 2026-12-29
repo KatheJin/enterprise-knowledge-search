@@ -64,7 +64,13 @@ def test_visible_current_passages_and_hybrid(auth, tmp_path):
         ask("irrigation", hybrid=True)
     updated = ask("vegetables")["hits"][0]
     CorpusService(auth).remove_file(
-        files.actor, a.actor, c, files.source, updated["document_id"], updated["version_id"]
+        files.actor,
+        a.actor,
+        c,
+        files.source,
+        updated["document_id"],
+        updated["version_id"],
+        Library(auth, (a,)).review(c, ["notes.txt"])["guard"],
     )
     assert not ask("vegetables")["hits"]
     assert ask("irrigation")["hits"][0]["version_id"] == found["version_id"]

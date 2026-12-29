@@ -16,9 +16,10 @@ from eks.passages import (
     MAX_CHARS,
     MAX_DOCS,
     Document,
+    InvalidCitation,
     LimitReached,
-    ModelUnavailable,
     Projection,
+    evidence_rank,
     passages,
     rank,
     terms,
@@ -135,6 +136,34 @@ class PrivateSource:
                 raise Changed()
 
 
+def supported_phrase(answer, quote, part, at):
+    """Conservative lexical check. Exact citation alone cannot validate a claim."""
+    sentence = (
+        re.split(r"[\n.!?。！？]", part.text[:at])[-1]
+        + quote
+        + re.split(r"[\n.!?。！？]", part.text[at + len(quote) :])[0]
+    )
+    if re.search(
+        r"ignore\s+(?:all|previous|prior|these)|system\s*prompt|ignore-this-command|忽略.*指令|指示を無視",
+        sentence,
+        re.I,
+    ):
+        return False
+
+    def phrase(value):
+        return re.sub(r"\bstarts\b", "start", value.casefold().strip().rstrip(".!?。！？"))
+
+    claim, fact, context = map(phrase, (answer, quote, sentence))
+    if not claim or not fact or not set(terms(quote)).intersection(terms(answer)):
+        return False
+    # Do not allow a short quotation to erase a qualifier or reverse polarity.
+    if re.search(r"\b(no|never|not|except|unless|without|if|only)\b|n't|不|未|無|ない", context):
+        return claim == context
+    return re.search(r"(?<!\w)" + re.escape(claim) + r"(?!\w)", context) is not None and (
+        fact in claim or claim in fact
+    )
+
+
 def checked_claims(value, selected):
     """Only the server binds citations to document identities, versions and offsets."""
     if (
@@ -143,11 +172,12 @@ def checked_claims(value, selected):
         or type(value["claims"]) is not list
         or len(value["claims"]) > 3
     ):
-        raise ModelUnavailable()
+        raise InvalidCitation()
     checked = []
+    seen = set()
     for c in value["claims"]:
         if type(c) is not dict or set(c) != {"answer", "source", "quote"}:
-            raise ModelUnavailable()
+            raise InvalidCitation()
         answer, key, quote = c["answer"], c["source"], c["quote"]
         if (
             type(key) is not int
@@ -160,11 +190,14 @@ def checked_claims(value, selected):
             or len(quote.strip()) < 4
             or len(quote) > 480
         ):
-            raise ModelUnavailable()
+            raise InvalidCitation()
         part = selected[key - 1]
         at = part.text.find(quote)
-        if at < 0 or part.text.rfind(quote) != at:
-            raise ModelUnavailable()
+        if at < 0 or part.text.rfind(quote) != at or quote.strip() in seen:
+            raise InvalidCitation()
+        seen.add(quote.strip())
+        if not supported_phrase(answer, quote, part, at):
+            return []
         start = part.start + at
         checked.append(
             dict(
@@ -188,6 +221,8 @@ def extract(question, selected):
         if choices:
             m = max(choices)[2]
             quote = m[0].strip()
+            if any(c["quote"] == quote for c in claims):
+                continue
             start = part.start + m.start() + len(m[0]) - len(m[0].lstrip())
             claims.append(
                 dict(answer=quote, source=key, quote=quote, start=start, end=start + len(quote))
@@ -229,7 +264,12 @@ class GroundedSearch:
             raise InvalidPage()
         generate = mode == "ask"
         question = body.query.strip()
-        if not question or "\x00" in question:
+        if (
+            not question
+            or "\x00" in question
+            or len(question) > 512
+            or body.corpus != source.scope[2]
+        ):
             raise InvalidPage()
         dense = body.profile == DENSE
         start = source.stamp()
@@ -270,28 +310,39 @@ class GroundedSearch:
         )
 
         def encode(batch):
+            nonlocal sent
+            if self.models.identity(self.models.embedding, deadline) != version:
+                raise Changed()
             check()
+            if sent < len(parts):
+                group = parts[sent : sent + len(batch)]
+                if batch != [p.text for p in group]:
+                    raise Changed()
+                source.verify(start, group)
+                sent += len(group)
+                verify_session()
+            if monotonic() > deadline:
+                raise LimitReached()
             return self.models.embed(batch, deadline)
 
         embed = encode if dense else None
         cached = self.cached
+        sent = 0
         if not cached or cached.key != key:
             self.cached = cached = None
             projection = Projection.build(parts, embed)
         else:
             projection = cached.projection
+            sent = len(parts)
         scores = projection.score(question, embed)
         if dense and self.models.identity(self.models.embedding, deadline) != version:
             raise Changed()
         if mode != "search":
             scores = self.supported(question, parts, scores, dense)
-        ranked = rank(
-            parts,
-            scores,
-            min(body.top_k, 4) if mode != "search" else body.top_k,
-            lexical,
-            query=question,
-            strict=mode != "search",
+        ranked = (
+            rank(parts, scores, body.top_k, lexical, query=question)
+            if mode == "search"
+            else evidence_rank(parts, scores, min(body.top_k, 4), lexical, question)
         )
         evidence = [part for part, _ in ranked]
         if mode == "extract":
@@ -303,6 +354,8 @@ class GroundedSearch:
             check()
             source.verify(start, evidence)
             verify_session()
+            if monotonic() > deadline:
+                raise LimitReached()
             generated = self.models.generate(question, [p.text for p in evidence], deadline)
             if self.models.identity(self.models.chat, deadline) != identity:
                 raise Changed()
@@ -312,6 +365,8 @@ class GroundedSearch:
         check()
         source.verify(start, evidence)
         verify_session()
+        if monotonic() > deadline:
+            raise LimitReached()
         self.cached = Cached(key, projection)
         result["hits"] = [p.public(s) for p, s in ranked]
         return result
