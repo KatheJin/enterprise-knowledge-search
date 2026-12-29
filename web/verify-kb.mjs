@@ -108,7 +108,7 @@ try {
       console.log("Seven unchanged, one rejection. No new publication.")
     } else {
       stage = "publish"
-      await button("Build and publish").click()
+      await button("Publish FTS").click()
       await page.getByText("Published · 7 indexed").waitFor({ timeout: 670000 })
       await button("Search knowledge base").click()
       console.log("Created or resumed synthetic workspace, seven accepted, one rejected, published")
@@ -128,7 +128,7 @@ try {
   assert.equal(await hits.count(), 7)
   if (input.bm25) await visible(page.getByRole("heading", { name: "BM25 results" }))
   for (const hit of await hits.all()) {
-    const file = files[await hit.locator("small").innerText()]
+    const file = files[(await hit.locator("small").innerText()).split(" · ")[0]]
     assert.ok(file)
     assert.equal(await hit.locator("strong").innerText(), file.title || "Untitled document")
     assert.equal(await hit.locator(".hitText > span").textContent(), file.body)

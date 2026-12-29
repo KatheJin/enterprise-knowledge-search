@@ -6,6 +6,8 @@ Search authorized documents in a local React workspace, through the REST API or 
 
 Create a private knowledge base, import local files, publish a search index and open matching pages. The [Phase 1.5 qualification](docs/reports/local-knowledge.md) covers seven formats, original bytes, authorization and benchmark integrity.
 
+**Private library preview.** Open [Vector & answers](docs/architecture/vector-answers.md) to rank passages, optionally combine them with BM25, and jump to an exact quote. TF-IDF and quote extraction work without a model. Semantic retrieval and single-turn RAG require separately configured local models. Their real-world quality is unmeasured.
+
 Choose **Full text** (default) or **BM25** for a corpus with a current BM25 publication. In the [Windows comparison](docs/reports/scifact-bm25.md), BM25 reached validation Recall@10 of **0.751423** against **0.588313** for FTS. The 807 frozen FTS rankings matched exactly. All 300 Test queries remain held out. The [review follow-up](docs/reports/bm25-qualification.md) records the independent BM25 reference and separates coverage checks, ranking and service latency.
 
 Task 020B-1 adds an [isolated CPU embedding experiment](docs/architecture/embedding.md) with [synthetic qualification results](docs/reports/embedding-cpu.md). It runs outside the web application. No model is needed to use search. See the [separate setup](docs/development.md#isolated-embedding-experiment) for the local experiment.
@@ -72,7 +74,7 @@ flowchart LR
 - English document-level FTS uses `ts_rank`. The [GIN investigation](docs/reports/gin-plans.md) found a scan under the current security predicate. No large-scale latency claim follows from this sample.
 - BM25 accepts up to 10,000 documents, 200,000 terms and two million postings per generation. Changes to membership or current versions require fresh BM25 publication. Compare scores only within a single query and method.
 - Index operations are explicit. Retained generations consume storage. A stale generation can temporarily omit changed documents. Rollback cannot restore access.
-- No chat, generated answers or model service runs here.
+- Generated answers are off by default. The optional local model service must be managed separately. The application keeps no conversation history.
 
 ## What runs today
 

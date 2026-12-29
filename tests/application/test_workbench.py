@@ -15,6 +15,7 @@ from eks.api import create_app
 from eks.authorization import AccessDenied
 from eks.benchmark import IMPORTER, Benchmark, ProvisioningError
 from eks.bridge import MAX_MESSAGE
+from eks.library import Library
 from eks.local_library import private_reader, profile
 from eks.web import WebProfile, digest
 from tools.workbench import Operator, operator_key
@@ -120,9 +121,10 @@ def test_management_boundaries(setup, auth, tmp_path, as_owner, space):
     c = call("create", name="Private")["corpus"]
     a = private_reader(tmp_path, UUID(c))
     raw = base64.b64encode(b"Orchard").decode()
+    guard = Library(auth, (a,)).review(UUID(c), ["a.txt"])["guard"]
 
     def upload(name, corpus=c):
-        return call("upload", corpus=corpus, name=name, data=raw)
+        return call("upload", corpus=corpus, name=name, data=raw, guard=guard)
 
     for name in ("../file.txt", "a/b.txt", "C:/data.txt"):
         with pytest.raises(AccessDenied):

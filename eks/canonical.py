@@ -70,3 +70,4 @@ class ImportResult:
     document_id: UUID
     revision: int
     replayed: bool
+    restored: bool = False

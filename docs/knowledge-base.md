@@ -4,6 +4,8 @@ Run the [development setup](development.md) including `python -m alembic upgrade
 
 ## Browser workflow
 
+Start with the [generated seven-format demo](reports/vector-workbench.md). See the [current signed workbench](reports/retrieval-workbench.md) for the comparison view and index preview. This release requires `0011_saved` and a matching browser build. Do not upgrade a retained installation without separate approval.
+
 Install the current Python lock, migrate and build the [React client](web-client.md). Ensure the configured port is free. A personal library can start without any benchmark credentials or datasets. On a new checkout pair once with `python -m tools.pair` and `python -m tools.workbench pair`. These commands reuse existing valid keys and reject malformed ones.
 
 ```powershell
@@ -13,13 +15,16 @@ Install the current Python lock, migrate and build the [React client](web-client
 1. Open the exact loopback URL of your own process, normally `http://127.0.0.1:8001/`. Sign in with the reader key in `.eks-bindings/web_login`.
 2. Choose **Manage files** and unlock with the separate `.eks-bindings/web_operator` key. Keep these local secrets out of shell history, URLs, logs and screenshots. Closing the panel releases the in-memory signing key. Sign out when finished.
 3. Select an existing private destination or choose **Create a knowledge base** and enter a name. The picker excludes benchmarks. All workspaces here belong to one trusted workstation profile. Anyone with its reader key can see every authorized workspace.
-4. Select one or more supported files, review names and choose **Import**. Browser identities use the basename. Choose the CLI for relative subdirectories. Imports run in order. A matching name in the same workspace updates that logical file. Failures appear first. Fix and retry failed files. A successful write remains committed even if you close the page.
-5. Choose **Build and publish** to index the committed state. Review any failed items first. Then choose **Search knowledge base**, enter a keyword and open a result. The page selector displays text from one PDF page. Other formats show extracted text. **Download original** requests fresh authorization and saves the exact bytes as `original.download`.
-6. Stop your foreground service with Ctrl+C. For a read-only session use `python -m eks --library`. It has no operator endpoint. Refresh after a grant change. Restart a read-only server to discover newly created workspace bindings.
+4. Choose files. Review the visible predecessor revisions, then select **Import**. Use distinct basenames. Selecting a root file again updates the same logical file. Identical input replays without another revision. Use the CLI for relative subfolders. A conflicting version requires a fresh review.
+5. Check each result. **Cancel queue** stops subsequent sends. A sent item can still commit. **Retry** sends just that failed file using the original selection. Select a corrected file again after editing it. For unknown outcomes refresh the file list before deciding what to do. The server retains committed versions. The browser loses the selection, key and queue on reload.
+6. Use **Publish FTS** for default search or **Publish FTS then BM25** for both. The second request has a new signature and requires a confirmed FTS publication and refreshed snapshot. **Publish BM25** alone uses a current published FTS snapshot. The two cards distinguish live coverage from the last action. A failed BM25 operation leaves FTS available for covered documents. Missing or stale BM25 cannot silently run as FTS.
+7. Use **Current files** to filter names, page through current versions and inspect coverage before or after publication. **Remove** and **Confirm removal** unlink one reviewed root file. Subfolder basenames may be ambiguous, so their removal controls stay disabled. No batch implies deletion. After removing the last file the empty library has no new publication. Reimporting a removed file explicitly restores membership.
+8. Return to search and choose a method. Literal matches can show nearby text or a physical PDF page. The reader verifies the current version before navigating. **Find next** and **Previous match** locate literal text within extracted pages. **Download original** requests fresh authorization and saves the exact bytes as `original.download`.
+9. Stop your foreground service with Ctrl+C. For a read-only session use `python -m eks --library`. It has no operator endpoint. Refresh after a grant change. Restart a read-only server to discover newly created workspace bindings.
 
-![Generated sample import with a damaged PDF rejected](screenshots/import.png)
+For a reproducible generated example see the [workbench checks](web-client.md#workbench-acceptance). The previous [qualification](reports/local-knowledge.md) documents the earlier interface.
 
-![Second page of a generated PDF with an authorized download control](screenshots/page.png)
+For a private workspace, switch to [Vector & answers](architecture/vector-answers.md). Try **Find passages** or **Extract quotes** with `irrigation` in the generated examples. Select a citation to read its highlighted source on page two. The optional **Ask AI** action requires a trusted local generator. No additional database migration is needed beyond the workbench revision.
 
 Keep the complete checkout, local credentials, browser and machine account private. Do not expose this service to a network or install untrusted extensions. If a response is lost, check the library and index status before creating another workspace or publishing again. Use the [API boundary](local-api.md) for details.
 

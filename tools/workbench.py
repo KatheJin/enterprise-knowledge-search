@@ -22,8 +22,11 @@ from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Relay
 from eks.database import build_engine
 from eks.file_input import FileRejected, LocalFile
+from eks.indexing import InvalidBuild
 from eks.knowledge import enable, importer, publish
 from eks.local_library import BINDINGS, manage, private_reader
+from eks.saved_build import Builder
+from eks.services import CorpusService, StaleFile
 from eks.settings import Settings
 from eks.startup import StartupError, inspect_app, serve
 from eks.web import WebProfile
@@ -50,14 +53,48 @@ class Publish(Command):
     corpus: UUID
 
 
+class PublishBM25(Command):
+    action: Literal["publish_bm25"]
+    corpus: UUID
+    fts_epoch: int = Field(ge=0, le=2**53 - 1)
+    bm_epoch: int = Field(ge=0, le=2**53 - 1)
+
+
 class Upload(Command):
+    guard: str = Field(pattern="^[a-f0-9]{64}$")
     action: Literal["upload"]
     corpus: UUID
     name: str = Field(min_length=1, max_length=160)
     data: str = Field(max_length=5592408, repr=False)
+    expected: UUID | None = None
 
 
-Commands = TypeAdapter(Annotated[Unlock | Create | Publish | Upload, Field(discriminator="action")])
+class Remove(Command):
+    guard: str = Field(pattern="^[a-f0-9]{64}$")
+    action: Literal["remove"]
+    corpus: UUID
+    document: UUID
+    expected: UUID
+    confirm: Literal["unlink"]
+
+
+class Saved(Command):
+    action: Literal["saved"]
+    operation: Literal["create", "pause", "advance", "cancel", "publish", "rollback"]
+    corpus: UUID
+    epoch: int = Field(ge=0, le=2**53 - 1)
+    serial: int = Field(ge=0, le=2**53 - 1)
+    stamp: str = Field(pattern="^[a-f0-9]{64}$")
+    target: UUID | None
+    confirm: UUID | None = None
+
+
+Commands = TypeAdapter(
+    Annotated[
+        Unlock | Create | Publish | PublishBM25 | Upload | Remove | Saved,
+        Field(discriminator="action"),
+    ]
+)
 
 
 def operator_key(folder: Path, *, pair=False):
@@ -80,7 +117,8 @@ def operator_key(folder: Path, *, pair=False):
 
 
 class Operator:
-    def __init__(self, auth, folder, guard):
+    def __init__(self, auth, folder, guard, *, saved=False):
+        self.saved = saved
         self.auth = auth
         self.folder = folder
         self.guard = guard
@@ -112,17 +150,58 @@ class Operator:
             self.guard()
             enable(self.auth.settings, self.folder, corpus)
             return dict(status="created", corpus=str(corpus))
-        if isinstance(command, Publish):
-            return publish(self.auth, self.folder, command.corpus, self.guard)
-        if "/" in command.name:
+        if isinstance(command, (Publish, PublishBM25)):
+            try:
+                return publish(
+                    self.auth,
+                    self.folder,
+                    command.corpus,
+                    self.guard,
+                    bm25=command.action == "publish_bm25",
+                    epochs=(command.fts_epoch, command.bm_epoch)
+                    if isinstance(command, PublishBM25)
+                    else None,
+                )
+            except InvalidBuild:
+                return dict(status="failed", error="publication_rejected")
+        if isinstance(command, Upload) and "/" in command.name:
             raise AccessDenied()
         reader = private_reader(self.folder, command.corpus)
         with self.auth.authorized(reader.actor, command.corpus, "read"):
             pass
         files = importer(self.folder, command.corpus)
+        if isinstance(command, Saved):
+            if not self.saved:
+                raise AccessDenied()
+            try:
+                return Builder(
+                    self.auth.settings, reader.actor, files.actor, command.corpus, self.guard
+                ).execute(command)
+            except InvalidBuild:
+                return dict(status="failed", error="index_changed")
+        if isinstance(command, Remove):
+            CorpusService(self.auth).remove_file(
+                files.actor,
+                reader.actor,
+                command.corpus,
+                files.source,
+                command.document,
+                command.expected,
+                command.guard,
+            )
+            return dict(status="removed")
         try:
             file = LocalFile(command.name, base64.b64decode(command.data, validate=True))
-            return files.put(self.auth, file, self.guard)
+            return files.put(
+                self.auth,
+                file,
+                self.guard,
+                reader=reader.actor,
+                expected=command.expected,
+                review=command.guard,
+            )
+        except StaleFile:
+            return dict(status="failed", error="stale_version")
         except FileRejected as exc:
             return dict(status="failed", error=str(exc))
 
@@ -141,7 +220,12 @@ def serve_operator(pipe):
             return
         engine = build_engine(settings)
         try:
-            op = Operator(AuthorizationService(engine, settings), BINDINGS, guard)
+            op = Operator(
+                AuthorizationService(engine, settings),
+                BINDINGS,
+                guard,
+                saved=os.getenv("EKS_SAVED_INDEX") == "1",
+            )
             pipe.send_bytes(op.instance.encode())
             while True:
                 packet = pipe.recv_bytes(MAX_MESSAGE + 64)

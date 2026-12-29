@@ -62,6 +62,18 @@ Freeze benchmark inputs and digests, active generation, ranking configuration, a
 
 Establish the English query to English document baseline first. Implement separate BM25 and vector experiments, then hybrid fusion and reranking. Compare each with the frozen FTS baseline using [the same evaluation contract](docs/architecture/overview.md). Group identical train texts, exclude test collisions, freeze validation and document every parameter. Exit with reproducible document-level metrics, latency and resource measurements, error analysis and a recorded adopt/defer decision for each approach. Reserve test for a predeclared final comparison.
 
+### Task 022 · Private passage search and grounded answers
+
+The [workbench preview](docs/architecture/vector-answers.md) adds a bounded in-memory projection, optional local embeddings, BM25 fusion, extractive quotes and single-turn RAG. Keep the default lexical profiles and all benchmark gates independent. Verify database visibility, browser behavior, real provider compatibility, resource cost, answer quality and offline deployment separately. Phase 5 and MCP acceptance remain open.
+
+### Task 023 · Integrated workbench review
+
+The [generated demonstration and evidence](docs/reports/vector-workbench.md) join the Task 021 operator and Task 022 passage interface. Review the forward guard function, signed command changes, multi-page evidence and hosted test results together. Keep the bounded PostgreSQL prototype isolated. Real models, semantic quality, retained database upgrades, hardware qualification and production vector storage remain independent gates.
+
+### Tasks 024 and 025 · Comparison, verification and saved passages
+
+The [review build](docs/reports/retrieval-workbench.md) adds paired rankings, checked citations, generated-only replay and a grouped evaluation. The [saved passage preview](docs/architecture/saved-passages.md) uses forward revision `0011_saved`, signed batches and current eligible exact search. Its operator switch defaults off. Require independent review of the migration, storage cost and deployment before enabling it on retained data. Synthetic quality and file timings cannot establish provider quality or large-database capacity. The original benchmark, hardware and model gates remain independent.
+
 ## Phase 2B — Multilingual & Cross-lingual Retrieval
 
 Follow the [language-agnostic architecture](docs/architecture/overview.md#language-agnostic-architecture). This is future retrieval work. The core model must preserve original Unicode and allow unknown language from its first implementation.
