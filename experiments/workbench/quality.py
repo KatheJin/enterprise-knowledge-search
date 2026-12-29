@@ -38,7 +38,7 @@ def check_quotes(answer, documents):
     return verified
 
 
-def evaluate(source, method, models=None, *, generate=False):
+def evaluate(source, method, models=None, *, generate=False, cases=CASES):
     """Run sequentially on a single unchanged scope. Abort on any missing observation."""
     stamp = source.stamp()
     documents = {d.document: d for d in source.load(stamp)}
@@ -56,7 +56,7 @@ def evaluate(source, method, models=None, *, generate=False):
     answers = []
     rr = []
     recalled = missed = rejects = exact = support = claims = 0
-    for case in CASES:
+    for case in cases:
         if source.stamp() != stamp:
             raise ValueError("Scope changed")
         req = PassageQuery(
@@ -108,7 +108,7 @@ def evaluate(source, method, models=None, *, generate=False):
                     for fact, page in ((case.fact, case.page), *case.additional)
                 )
             )
-    if source.stamp() != stamp or len(calls) != len(CASES):
+    if source.stamp() != stamp or len(calls) != len(cases):
         raise ValueError("Incomplete run")
     report = dict(
         method=method,
@@ -126,8 +126,9 @@ def evaluate(source, method, models=None, *, generate=False):
             claims=claims,
             fact_sets=support,
             correct_refusals=rejects,
-            negative=len(CASES) - len(rr),
+            negative=len(cases) - len(rr),
             false_refusals=missed,
+            wrong_answers=len(cases) - rejects - missed - support,
             answer_median_ms=round(statistics.median(answers), 3),
         )
     return report
