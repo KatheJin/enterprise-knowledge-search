@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from time import monotonic
 
-from eks.passages import LowMemory, MissingModel, ModelUnavailable, Offline
+from eks.passages import CapabilityMismatch, LowMemory, MissingModel, ModelUnavailable, Offline
 
 EMBEDDERS = ("embeddinggemma:latest", "bge-m3:latest", "all-minilm:latest")
 GENERATORS = ("qwen2.5:0.5b", "qwen2.5:1.5b", "qwen2.5:3b", "llama3.2:1b", "llama3.2:3b")
@@ -93,7 +93,7 @@ class Models:
             or capability not in capabilities
             or any(not isinstance(item, str) or not item.strip() for item in capabilities)
         ):
-            raise ModelUnavailable()
+            raise CapabilityMismatch()
         if (
             any(m.get(k) for m in (row, info) for k in ("remote_model", "remote_host"))
             or not isinstance(info.get("model_info"), dict)

@@ -22,6 +22,7 @@ type Result = {
   claims: Claim[]
   passages: number
   status: "search" | "insufficient" | "answered" | "extracted"
+  reason?: "clipped" | "incomplete" | "no_evidence"
 }
 type Capability = { semantic: boolean; generate: boolean }
 type Action = "vector/search" | "extract" | "ask"
@@ -29,7 +30,9 @@ const SPARSE = "tfidf-passages-v1"
 const DENSE = "local-dense-v1"
 
 function explain(e: unknown) {
+  if (e instanceof Error && e.name==="TimeoutError") return "Timed out waiting for a response. No automatic retry."
   if (e instanceof Failure) {
+    if (e.reason === "model_capability") return "Model capability mismatch. Ask your operator to check the configured model."
     if (e.reason === "model_disabled") return "Model access is off. Use TF-IDF and Extract quotes or configure a trusted offline model."
     if (e.reason === "model_offline") return "Local model service offline or timed out. Check the offline service and try again."
     if (e.reason === "model_missing") return "The selected model is missing. Check the installed tag with your operator."
@@ -53,6 +56,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
   const [error, setError] = useState("")
   const [result, setResult] = useState<Result>()
   const [detail, setDetail] = useState<Detail>()
+  const [citation, setCitation] = useState(-1)
   const [busy, setBusy] = useState("")
   const active = useRef(new AbortController())
   const pending = useRef<AbortController | undefined>(undefined)
@@ -97,7 +101,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
 
   const blocked = !!busy || !cap || !query.trim() || !corpus.documents
   async function run(action: Action) {
-    if (blocked) return
+    if (blocked || pending.current && !pending.current.signal.aborted) return
     reset()
     const attempt = new AbortController()
     pending.current = attempt
@@ -133,11 +137,11 @@ export function PassageSearch({ corpus, token, expire }: Props) {
     } catch (e) {
       if (!signal.aborted) failed(e)
     } finally {
-      if (!signal.aborted) setBusy("")
+      if (!signal.aborted) {setBusy("");pending.current=undefined}
     }
   }
   async function open(source: Source, claim?: Claim) {
-    if (busy) return
+    if (busy || pending.current && !pending.current.signal.aborted) return
     setBusy("Checking the current version…")
     const attempt = new AbortController()
     pending.current = attempt
@@ -164,12 +168,14 @@ export function PassageSearch({ corpus, token, expire }: Props) {
           ))
       )
         throw new Failure(409)
-      if (!signal.aborted)
+      if (!signal.aborted) {
+        setCitation(claim && result ? result.claims.indexOf(claim) : -1)
         setDetail({ ...doc, literal: { start, end, offset: 0, page: source.page } })
+      }
     } catch (e) {
       if (!signal.aborted) failed(e)
     } finally {
-      if (!signal.aborted) setBusy("")
+      if (!signal.aborted) {setBusy("");pending.current=undefined}
     }
   }
   return (
@@ -186,6 +192,12 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             answers
           </p>
         </div>
+      </div>
+      <div className="capabilities" aria-label="Availability">
+        <span>FTS · {corpus.state==="ready"&&!corpus.fresh?"stale":corpus.state}</span>
+        <span>BM25 · {corpus.bm_state}</span><span>TF-IDF · available</span>
+        {cap && <><span>Embedding · {cap.semantic?"configured, unverified":"off"}</span>
+        <span>Generator · {cap.generate?"configured, unverified":"off"}</span></>}
       </div>
       <form
         className="question-card"
@@ -289,7 +301,9 @@ export function PassageSearch({ corpus, token, expire }: Props) {
         <div aria-live="polite" className="passage-results">
           {result.status === "insufficient" && (
             <p className="coverage">
-              Not enough supporting evidence. Try a more specific question.
+              Not enough supporting evidence. {result.reason==="clipped"?"A complete condition or sentence could not be verified.":
+              result.reason==="incomplete"?"The proposed evidence did not establish all requested details.":"Try a more specific question."}
+              {" "}Review the visible passages below or narrow the question.
             </p>
           )}
           {result.claims.length > 0 && (
@@ -319,7 +333,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
                       onClick={() => open(src, c)}
                     >
                       <span>
-                        [{c.source}] {src.name}
+                        [{i+1}] {src.name} · Version {src.version_id.slice(0,8)}
                         {src.page ? " · Page " + src.page : ""}
                       </span>
                       <ArrowUpRight />
@@ -337,7 +351,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
           <div className="row">
             <h2>
               <FileText />
-              Sources
+              Retrieved passages
             </h2>
             <small>{result.passages} passages searched</small>
           </div>
@@ -362,6 +376,9 @@ export function PassageSearch({ corpus, token, expire }: Props) {
       )}
       {detail && (
         <Reader
+          key={citation}
+          navigation={citation>=0 && result && result.claims.length>1 ? {index:citation,count:result.claims.length,pending:!!busy,
+            move:i=>{const c=result.claims[i];void open(result.hits[c.source-1],c)}}:undefined}
           doc={detail}
           corpus={corpus.id}
           token={token}

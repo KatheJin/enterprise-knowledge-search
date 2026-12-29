@@ -35,6 +35,7 @@ import {
 import { Highlight, Reader } from "./Reader"
 import { Manage } from "./Manage"
 import { PassageSearch } from "./Vector"
+import { Compare } from "./Compare"
 import "./style.css"
 
 const number = (n: number) => n.toLocaleString("en-US")
@@ -150,20 +151,22 @@ const BM25 = "bm25-en-v1"
 
 function SearchDesk(props: SearchProps) {
   const [vectors, setVectors] = useState(false)
+  const [compare, setCompare] = useState(false)
   if (props.corpus.kind !== "knowledge_base") return <Workspace {...props} />
   return (
     <div className="desk-search">
       <div className="search-modes" role="group" aria-label="Search mode">
-        <button aria-pressed={!vectors} onClick={() => setVectors(false)}>
+        <button aria-pressed={!vectors && !compare} onClick={() => {setCompare(false); setVectors(false)}}>
           <Search />
           Keyword search
         </button>
-        <button aria-pressed={vectors} onClick={() => setVectors(true)}>
+        <button aria-pressed={vectors && !compare} onClick={() => {setCompare(false); setVectors(true)}}>
           <Layers />
           Vector &amp; answers
         </button>
+        <button aria-pressed={compare} onClick={()=>setCompare(true)}>Compare</button>
       </div>
-      {vectors ? <PassageSearch {...props} /> : <Workspace {...props} />}
+      {compare ? <Compare {...props}/> : vectors ? <PassageSearch {...props} /> : <Workspace {...props} />}
     </div>
   )
 }

@@ -281,6 +281,7 @@ class GroundedSearch:
         check()
         lexical = source.lexical(question) if body.hybrid else None
         result = dict(
+            reason=None if mode == "search" else "no_evidence",
             profile=body.profile,
             hybrid=body.hybrid,
             passages=len(parts),
@@ -337,6 +338,12 @@ class GroundedSearch:
             else evidence_rank(parts, scores, min(body.top_k, 4), lexical, question)
         )
         evidence = [part for part, _ in ranked]
+        if evidence and mode != "search":
+            result["reason"] = (
+                "clipped"
+                if all(not list(spans(p)) and (p.cut_left or p.cut_right) for p in evidence)
+                else "incomplete"
+            )
         if mode == "extract":
             result["claims"] = extract(question, evidence)
             if result["claims"]:
@@ -369,6 +376,8 @@ class GroundedSearch:
             )
             if result["claims"]:
                 result["status"] = "answered"
+        if result["claims"]:
+            result["reason"] = None
         check()
         source.verify(start, evidence)
         verify_session()

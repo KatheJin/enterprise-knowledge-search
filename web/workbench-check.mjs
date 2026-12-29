@@ -165,6 +165,16 @@ async function simulate(route, url) {
     score: 1,
     literal: { page: 2, start: at, end: at + 10, offset: at },
   }
+  if(path.endsWith("/compare")){
+    if(control.deny)return error(403)
+    if(control.deferCompare)await new Promise(resolve=>setTimeout(resolve,550))
+    const row={...hit,name:names[0],rank:1}
+    const sameName={...row,document_id:randomUUID(),version_id:randomUUID(),rank:2}
+    return send({comparable:!control.staleIndex,windows:[data.left,data.right].map((method,i)=>({
+      method,elapsed_ms:1,status:i&&control.staleIndex?"stale":"ready",
+      hits:data.query==="empty"||i&&control.staleIndex?[]:i?[row]:[row,sameName],
+    }))})
+  }
   if (["/api/v1/vector/search", "/api/v1/extract", "/api/v1/ask"].includes(path)) {
     if (control.slowAnswer) await new Promise((resolve) => setTimeout(resolve, 700))
     if (control.reason) return route.fulfill({status:503,json:{detail:control.reason}})
@@ -374,6 +384,48 @@ try {
     await click("Back to results")
     await see(hit)
   }
+  stage = "compare ranked windows and verify the source"
+  await click("Compare")
+  const comparison=page.getByLabel("Comparison question")
+  await comparison.fill("irrigation")
+  await comparison.press("Control+Enter")
+  await shown("Shared · 1")
+  await page.locator(".rank-item").first().click()
+  await see(page.locator("article mark"))
+  await click("Back to results")
+  await page.getByLabel("Left method").selectOption("bm25")
+  await page.getByLabel("Right method").selectOption("hybrid")
+  await click("Compare results")
+  await shown("Shared · 1")
+  await page.setViewportSize({width:360,height:850})
+  await click("TF-IDF + BM25")
+  await see(page.locator(".rank-columns section").last().locator(".rank-item").first())
+  await layout()
+  await page.setViewportSize({width:1360,height:920})
+  if(!live){
+    stage="compare empty, stale, cancelled and denied"
+    await click("Left only · 1")
+    assert.equal(await page.locator(".rank-item").count(),1)
+    await comparison.fill("empty")
+    await click("Compare results")
+    await shown("Shared · 0")
+    await comparison.fill("sample")
+    control.staleIndex=true
+    await click("Compare results")
+    await see(page.getByText(/metrics are hidden/))
+    assert.equal(await page.locator(".rank-filters").count(),0)
+    control.staleIndex=false
+    control.deferCompare=true
+    await click("Compare results")
+    await click("Cancel comparison")
+    control.deferCompare=false
+    await page.waitForTimeout(620)
+    assert.equal(await page.locator(".rank-item").count(),0)
+    control.deny=true
+    await click("Compare results")
+    await see(page.getByRole("alert"))
+    control.deny=false
+  }
   stage = "vector, hybrid and verified quote"
   await click("Vector & answers")
   const question = page.getByLabel("Question or search terms")
@@ -405,6 +457,12 @@ try {
     await click("Back to results")
   }
   assert.deepEqual(pages.sort(), ["0","1"])
+  await click("Open citation 1")
+  await click("Next citation")
+  await see(button("Previous citation").and(page.locator(":enabled")))
+  await click("Previous citation")
+  await see(button("Next citation").and(page.locator(":enabled")))
+  await click("Back to results")
   await question.fill("irrigation")
   await page.setViewportSize({ width: 1360, height: 920 })
   if (live) {

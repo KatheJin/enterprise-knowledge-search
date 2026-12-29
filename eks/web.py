@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from eks import bm25, evidence
 from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Workspace
+from eks.compare import Method, compare
 from eks.grounded import Busy, Changed, GroundedSearch, PrivateSource
 from eks.library import Assignment, Library
 from eks.local_library import BINDINGS, profile
@@ -117,6 +118,14 @@ class PassageQuery(Body):
     profile: Literal["tfidf-passages-v1", "local-dense-v1"] = SPARSE
     hybrid: bool = Field(default=False, strict=True)
     top_k: StrictInt = Field(default=5, ge=1, le=10)
+
+
+class Comparison(Body):
+    corpus: UUID
+    query: str = Field(min_length=1, max_length=512)
+    top_k: StrictInt = Field(default=8, ge=1, le=10)
+    left: Method
+    right: Method
 
 
 class Query(Body):
@@ -246,6 +255,22 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
             raise HTTPException(413, "Passage processing budget reached") from None
         except ModelUnavailable as exc:
             raise HTTPException(503, exc.code) from None
+
+    @routes.post("/compare")
+    def comparison(body: Comparison, request: Request):
+        if body.left == body.right or not body.query.strip() or "\x00" in body.query:
+            raise InvalidPage()
+        lib = library()
+        try:
+            return compare(
+                lib,
+                PrivateSource(lib, body.corpus),
+                vectors,
+                body,
+                lambda: sessions.verify(request),
+            )
+        except Changed:
+            raise HTTPException(409, "Refresh the library before comparing again") from None
 
     @routes.post("/vector/search")
     def vector_search(body: PassageQuery, request: Request):

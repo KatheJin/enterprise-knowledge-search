@@ -22,8 +22,9 @@ type Props = {
   token: string
   close: () => void
   failed: (e: unknown) => void
+  navigation?: { index:number; count:number; move:(i:number)=>void; pending:boolean }
 }
-export function Reader({ doc, corpus, token, close, failed }: Props) {
+export function Reader({ doc, corpus, token, close, failed, navigation }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
   const controller = useRef(new AbortController())
   const pages = doc.file?.format === "pdf" ? doc.file.positions : undefined
@@ -124,6 +125,11 @@ export function Reader({ doc, corpus, token, close, failed }: Props) {
         </button>
       </div>
       <h2 id="doc-heading">{doc.title?.trim() || "Untitled document"}</h2>
+      {navigation && <div className="row">
+        <button disabled={busy||navigation.pending||navigation.index===0} onClick={()=>navigation.move(navigation.index-1)}>Previous citation</button>
+        <small>{navigation.index+1} / {navigation.count}</small>
+        <button disabled={busy||navigation.pending||navigation.index===navigation.count-1} onClick={()=>navigation.move(navigation.index+1)}>Next citation</button>
+      </div>}
       <small>
         <FileText />
         {doc.source_locator || "Unavailable"} · {doc.language || "Unknown language"}

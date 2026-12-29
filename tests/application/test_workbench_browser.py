@@ -147,7 +147,7 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                 assert withdrawn.is_set()
                 with capfd.disabled():
                     print(
-                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation"
+                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation, comparison and page navigation"
                     )
                 simulated = subprocess.run(
                     ["node", "web/workbench-check.mjs"],
@@ -171,7 +171,9 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                     )
                     pytest.fail(stage[:100], pytrace=False)
                 with capfd.disabled():
-                    print("Simulated workbench browser passed with generated model responses")
+                    print(
+                        "Simulated workbench browser passed with generated model responses and comparison failures"
+                    )
             finally:
                 server.should_exit = True
                 thread.join(10)

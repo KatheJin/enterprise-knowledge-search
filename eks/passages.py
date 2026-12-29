@@ -32,6 +32,10 @@ class ModelUnavailable(Exception):
     code = "model_invalid"
 
 
+class CapabilityMismatch(ModelUnavailable):
+    code = "model_capability"
+
+
 class MissingModel(ModelUnavailable):
     code = "model_missing"
 
