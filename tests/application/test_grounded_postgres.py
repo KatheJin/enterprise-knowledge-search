@@ -76,6 +76,32 @@ def test_visible_current_passages_and_hybrid(auth, tmp_path):
     assert ask("irrigation")["hits"][0]["version_id"] == found["version_id"]
 
 
+def test_both_sides_of_current_connection_reuse(auth, tmp_path):
+    from eks.authorization import AuthorizationService
+
+    ids = [manage(auth.settings, tmp_path, name) for name in ("North", "South")]
+    for kb, value in zip(ids, [b"Apple", b"Pear"], strict=True):
+        enable(auth.settings, tmp_path, kb).put(auth, LocalFile("guide.txt", value), noop)
+    readers = tuple(private_reader(tmp_path, kb) for kb in ids)
+    search = GroundedSearch(Models())
+    with auth.engine.connect() as conn:
+        lib = Library(AuthorizationService(conn, auth.settings), readers)
+        for i in (0, 1, 0):
+            src = PrivateSource(lib, ids[i])
+            result = search.run(
+                src, PassageQuery(corpus=ids[i], query="Apple"), mode="search", verify_session=noop
+            )
+            assert len(result["hits"]) == 1 - i
+            with pytest.raises(AccessDenied):
+                PrivateSource(
+                    Library(
+                        lib.auth, (Assignment(ids[i], readers[1 - i].actor, "knowledge_base"),)
+                    ),
+                    ids[i],
+                )
+            assert not conn.in_transaction()
+
+
 def test_disjoint_readers_and_revocation_during_answer(auth, tmp_path, as_owner):
     c = manage(auth.settings, tmp_path, "First")
     other = manage(auth.settings, tmp_path, "Second")
