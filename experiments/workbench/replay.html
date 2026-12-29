@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>证据核对台 · 本地回放</title>
+<style>
+*{box-sizing:border-box}
+:root{--navy:#142e3c;--a:#006657;--line:#d9e1df;--quiet:#526a70}
+body{margin:0;background:#f4f6f4;color:var(--navy);font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+header{background:var(--navy);color:white}
+header>div,main,footer{max-width:1230px;margin:auto;padding:0 4%}
+header>div,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header>div{height:66px}
+.logo{display:flex;align-items:center;gap:12px;font-weight:650;letter-spacing:.6px}
+header small{color:#bbd6d8}
+main{display:grid;grid-template-columns:265px minmax(0,1fr);gap:40px;padding-top:38px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,2.3vw,32px);letter-spacing:-.5px;line-height:1.45;margin:10px 0 16px;overflow-wrap:anywhere}
+h2{font-size:17px}
+small,.note{color:var(--quiet);font-size:13px}
+button{font:inherit;cursor:pointer;text-align:left;color:inherit;background:none;border:0;padding:0;border-radius:10px}
+button:focus-visible{outline:3px solid #d79d24;outline-offset:3px}
+ol{margin:17px 0;padding:0;list-style:none}
+nav button{display:flex;align-items:center;width:100%;gap:13px;padding:14px 12px;margin:5px 0;border:1px solid transparent;font-size:14px;font-weight:550}
+nav i{font:13px Consolas,monospace;color:var(--quiet)}
+nav button:hover{background:#e6ede9}
+nav button[aria-current=true]{background:#d8eee6;color:#005846;border-color:#afd3c5}
+nav button[aria-current=true] i{color:var(--a)}
+.tag{font-size:12px;color:var(--a);background:#dff2e9;padding:4px 10px;border-radius:16px;font-weight:600}
+.tag.no{background:#f7ead1;color:#864609}
+.kicker{font:600 12px/1.6 Consolas,monospace;color:var(--a);letter-spacing:1.4px}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:24px 0}
+section{min-width:0}
+.panel,details,.explainer{border:1px solid var(--line);background:white;border-radius:15px;padding:21px}
+.panel{min-height:248px}
+.panel>.line{margin-bottom:18px}
+.panel small{display:block;font-size:12px;line-height:1.45}
+.item{width:100%;padding:13px;background:#f3f6f7;display:grid;gap:8px;border:1px solid #eef1f1;margin-top:10px;overflow-wrap:anywhere;white-space:pre-wrap}
+.claim{background:#f0f8f4;border-color:#d9eae1}
+.item:hover{border-color:#609d93}
+.item b{font-size:12px;color:var(--a)}
+.explainer{background:#e9efef;border-color:transparent}
+.explainer p{margin-top:6px;font-size:14px}
+.empty{background:#faf6ef;color:#744413;padding:16px;border-radius:10px;font-size:14px}
+footer{padding-top:30px;padding-bottom:25px;overflow-wrap:anywhere;color:var(--quiet);font-size:12px}
+dialog{width:min(590px,92vw);padding:29px;border:none;border-radius:18px;color:inherit}
+dialog::backdrop{background:#10283299}
+article{white-space:pre-wrap;line-height:2;overflow-wrap:anywhere;font-size:17px;margin:22px 0;padding:16px;background:#f6f7f5}
+mark{background:#ffe495;color:inherit}
+#back,#next{padding:8px 14px;color:white;background:var(--a);font-size:14px}
+details{margin-top:15px}summary{cursor:pointer}
+@media(max-width:850px){main{grid-template-columns:1fr;gap:12px;padding-top:22px}ol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:9px 0}nav button{padding:8px;gap:7px;font-size:13px;margin:0}nav .note{display:none}}
+@media(max-width:600px){.panels{grid-template-columns:1fr;gap:12px;margin:16px 0}.panel{min-height:0;padding:14px}.logo{font-size:14px}header small{font-size:11px}nav i{display:none}dialog{padding:20px}.explainer{padding:15px}}
+</style>
+<header><div><div class="logo"><svg width="31" height="31" viewBox="0 0 32 32" fill="none" stroke="#8de3cb" stroke-width="2.2"><path d="M3 9l13-6 13 6-13 6zM3 15l13 6 13-6M3 21l13 6 13-6"/></svg>知识检索 · 证据核对台</div><small>合成数据　/　离线回放</small></div></header>
+<main>
+<nav aria-label="案例"><div class="line"><h2>选择案例</h2><span class="tag">6 / 6 已校验</span></div>
+<ol id="cases"></ol><p class="note">点击任意原文卡片，查看精确高亮。按 Esc 或点击返回继续比较。</p></nav>
+<section aria-live="polite">
+<div class="line"><span id="num" class="kicker"></span><span id="status" class="tag"></span></div>
+<h1 id="question"></h1>
+<p class="note">同一个问题，分别执行 TF-IDF 文档检索和原文摘录。</p>
+<div class="panels">
+<section class="panel"><div class="line"><h2>检索命中</h2><small id="n1"></small></div><div id="search"></div></section>
+<section class="panel"><div class="line"><h2>可引用的原文</h2><small id="n2"></small></div><div id="claims"></div></section>
+</div>
+<div class="explainer"><h2>为什么这样判断？</h2><p id="why"></p></div>
+<details id="old"><summary>查看更新前的历史结果</summary><p id="previous"></p></details>
+<div class="line" style="margin-top:20px"><small>本页不接收文件，不调用模型。</small><button id="next">下一个案例 →</button></div>
+</section></main>
+<footer>数据由本次合成样本和产品检索程序生成。页码为原始 PDF 物理页，偏移按 Unicode 码点计数。<br>版本 <code>__REVISION__</code></footer>
+<dialog id="viewer" aria-labelledby="caption"><div class="line"><strong id="caption"></strong><button id="back">返回对照</button></div><article id="body"></article><small id="range"></small></dialog>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const el=id=>document.getElementById(id), cases=JSON.parse(el("data").textContent)
+const write=(key,value)=>el(key).textContent=value
+const label=item=>item.name+(item.page?" · 第 "+item.page+" 页":"")
+function openItem(item){
+  write("caption",label(item))
+  const mark=document.createElement("mark")
+  mark.textContent=item.quote
+  el("body").replaceChildren(item.before,mark,item.after)
+  write("range","已核对原文 · 字符区间 ["+item.start+", "+item.end+")")
+  el("viewer").showModal()
+}
+function list(id,items){
+  el(id).replaceChildren()
+  for(const item of items){
+    const card=document.createElement("button")
+    card.className=id==="claims"?"item claim":"item"
+    const name=document.createElement("small"),go=document.createElement("b")
+    name.textContent=label(item)
+    go.textContent="查看原文高亮 ↗"
+    card.append(name,item.quote,go)
+    card.onclick=()=>openItem(item)
+    el(id).append(card)
+  }
+  if(!items.length){
+    const p=document.createElement("p")
+    p.className="empty"
+    p.textContent="证据不足，已拒答。请核对左侧命中，确认所问属性是否出现。"
+    el(id).append(p)
+  }
+}
+let index=0
+function select(i){
+  index=i
+  const c=cases[i],ok=c.status==="extracted"
+  write("question",c.query)
+  write("num","CASE 0"+(i+1)+" / 06")
+  write("why",c.explanation)
+  write("status",ok?"✓ 已核对引文":"已拒答")
+  el("status").className=ok?"tag":"tag no"
+  write("n1",c.hits.length+" 份文档")
+  write("n2",c.claims.length+" 条证据")
+  list("search",c.hits)
+  list("claims",c.claims)
+  el("old").hidden=!c.previous
+  el("old").open=false
+  write("previous",c.previous?.claims[0].quote??"")
+  document.querySelectorAll("nav button").forEach((b,n)=>b.setAttribute("aria-current",String(n===i)))
+}
+cases.forEach((c,i)=>{
+  const b=document.createElement("button"),n=document.createElement("i"),li=document.createElement("li")
+  n.textContent="0"+(i+1)
+  b.append(n,c.name)
+  b.onclick=()=>select(i)
+  li.append(b)
+  el("cases").append(li)
+})
+el("next").onclick=()=>select((index+1)%cases.length)
+el("back").onclick=()=>el("viewer").close()
+select(0)
+</script></html>

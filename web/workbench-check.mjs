@@ -242,6 +242,32 @@ async function simulate(route, url) {
 
 try {
   browser = await chromium.launch({ channel: "chrome", headless: true, chromiumSandbox: true })
+  if (live) {
+    stage="open six generated local replays"
+    const replay=await browser.newPage()
+    const outbound=[]
+    await replay.route("**/*",route=>{
+      if(route.request().url()===input.replay)return route.continue()
+      outbound.push(1)
+      return route.abort()
+    })
+    await replay.goto(input.replay)
+    for(const width of [1260,360]){
+      await replay.setViewportSize({width,height:820})
+      for(let i=0;i<6;i++){
+        await replay.locator("nav button").nth(i).click()
+        assert.equal(await replay.locator("#claims button").count(),[2,1,0,2,0,1][i])
+        for(const button of await replay.locator(".item").all()){
+          await button.click()
+          assert.ok(await replay.locator("dialog mark").isVisible())
+          await replay.locator("#back").click()
+        }
+        assert.ok(await replay.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      }
+    }
+    assert.equal(outbound.length,0)
+    await replay.close()
+  }
   const page = await browser.newPage({ viewport: { width: 1360, height: 920 } })
   page.setDefaultTimeout(10000)
   const problems = []

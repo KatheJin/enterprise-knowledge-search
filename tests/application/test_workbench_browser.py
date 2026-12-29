@@ -27,6 +27,7 @@ from eks.database import build_engine, check_ready
 from eks.local_library import private_reader
 from eks.settings import RESERVED_PORTS, ROOT
 from eks.web import WebProfile, digest
+from experiments.workbench.replay import render
 from tools.sample_docs import examples
 from tools.workbench import Operator, operator_key
 
@@ -107,7 +108,17 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                 while not server.started and thread.is_alive() and time.monotonic() < until:
                     time.sleep(0.05)
                 assert server.started
+                replay = tmp_path / "Start-here.html"
+                replay.write_text(
+                    render(
+                        subprocess.check_output(
+                            ["git", "rev-parse", "HEAD"], text=True, cwd=ROOT
+                        ).strip()
+                    ),
+                    encoding="utf-8",
+                )
                 data = dict(
+                    replay=replay.as_uri(),
                     port=port,
                     barrier=str(barrier),
                     password=secret,
@@ -147,7 +158,7 @@ def test_live_workbench(project_db, tmp_path, monkeypatch, capfd, as_owner):
                 assert withdrawn.is_set()
                 with capfd.disabled():
                     print(
-                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation, comparison and page navigation"
+                        "Live workbench browser passed with isolated test PostgreSQL including citation revocation, comparison, page navigation and six offline replays"
                     )
                 simulated = subprocess.run(
                     ["node", "web/workbench-check.mjs"],
