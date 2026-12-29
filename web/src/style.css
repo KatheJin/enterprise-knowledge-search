@@ -988,3 +988,149 @@ nav button span {
     padding: 0 18px 22px;
   }
 }
+
+.search-modes {
+  display: flex;
+  width: 86%;
+  margin: 30px auto 0;
+  max-width: 980px;
+  border-bottom: 1px solid var(--edge);
+}
+.search-modes button {
+  padding: 12px 16px;
+  color: var(--soft);
+  border-radius: 8px 8px 0 0;
+  border-bottom: 3px solid transparent;
+}
+.search-modes button[aria-pressed="true"] {
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.desk-search .workspace {
+  margin-top: clamp(22px, 4vh, 48px);
+}
+.question-card,
+.answer-card {
+  background: white;
+  border-radius: 15px;
+  padding: 20px 24px;
+  border: 1px solid #c6cdea;
+  box-shadow: 0 4px 14px rgb(27 44 93 / 5%);
+}
+.question-card textarea {
+  resize: vertical;
+  display: block;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 18px;
+  border: 0;
+  line-height: 1.5;
+  width: 100%;
+  color: var(--ink);
+}
+.question-card:focus-within {
+  border-color: var(--blue);
+}
+.vector-tools,
+.vector-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.vector-tools .options {
+  margin: 12px 0;
+  font-size: 14px;
+}
+.vector-tools input {
+  accent-color: var(--blue);
+}
+.vector-actions {
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.vector-actions button {
+  padding: 10px 14px;
+  height: auto;
+  border: 1px solid var(--edge);
+}
+.vector-actions .primary {
+  border-color: var(--blue);
+}
+.rag-help {
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 14px 0 24px;
+}
+.answer-card {
+  margin: 24px 0;
+  background: linear-gradient(120deg, #f2f3ff, white);
+}
+.answer-card h2,
+.claim button {
+  color: var(--blue);
+}
+.claim {
+  margin: 18px 0;
+  line-height: 1.6;
+}
+.claim blockquote {
+  margin: 8px 0 4px;
+  border-left: 3px solid #afb4ef;
+  padding: 4px 12px;
+  color: var(--soft);
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.claim button {
+  text-align: left;
+  padding: 5px 0;
+  max-width: 100%;
+  font-size: 14px;
+}
+.claim button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.passage-results .hitText > span {
+  -webkit-line-clamp: 5;
+}
+.passage-results .hit > svg {
+  color: var(--soft);
+}
+.passage-results .row {
+  flex-wrap: wrap;
+}
+.vector-tools select {
+  max-width: 100%;
+}
+.vector-tools label {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .question-card,
+  .answer-card {
+    padding: 14px;
+  }
+  .search-modes button {
+    font-size: 13px;
+    padding: 10px 5px;
+    flex: 1;
+    gap: 4px;
+  }
+  .vector-tools .options {
+    font-size: 13px;
+  }
+  .vector-actions button {
+    flex: 1 1 136px;
+    font-size: 13px;
+    padding: 9px 6px;
+  }
+  .passage-results .hit > svg {
+    grid-area: 1/2;
+  }
+}

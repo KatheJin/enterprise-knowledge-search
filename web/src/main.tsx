@@ -34,6 +34,7 @@ import {
 } from "./api"
 import { Highlight, Reader } from "./Reader"
 import { Manage } from "./Manage"
+import { PassageSearch } from "./Vector"
 import "./style.css"
 
 const number = (n: number) => n.toLocaleString("en-US")
@@ -146,6 +147,26 @@ function Login({ enter }: { enter: (s: Session) => void }) {
 type SearchProps = { corpus: Corpus; token: string; expire: () => void }
 const FTS = "fts-en-or-v1"
 const BM25 = "bm25-en-v1"
+
+function SearchDesk(props: SearchProps) {
+  const [vectors, setVectors] = useState(false)
+  if (props.corpus.kind !== "knowledge_base") return <Workspace {...props} />
+  return (
+    <div className="desk-search">
+      <div className="search-modes" role="group" aria-label="Search mode">
+        <button aria-pressed={!vectors} onClick={() => setVectors(false)}>
+          <Search />
+          Keyword search
+        </button>
+        <button aria-pressed={vectors} onClick={() => setVectors(true)}>
+          <Layers />
+          Vector &amp; answers
+        </button>
+      </div>
+      {vectors ? <PassageSearch {...props} /> : <Workspace {...props} />}
+    </div>
+  )
+}
 
 function Workspace({ corpus, token, expire }: SearchProps) {
   const box = useRef<HTMLInputElement>(null)
@@ -626,7 +647,7 @@ function Library({ session, expire }: { session: Session; expire: () => void }) 
           </button>
         </header>
         {current && !managing && (
-          <Workspace key={current.id} corpus={current} token={token} expire={expire} />
+          <SearchDesk key={current.id} corpus={current} token={token} expire={expire} />
         )}
         {loading && (
           <p className="notice" role="status">

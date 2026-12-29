@@ -62,6 +62,10 @@ Freeze benchmark inputs and digests, active generation, ranking configuration, a
 
 Establish the English query to English document baseline first. Implement separate BM25 and vector experiments, then hybrid fusion and reranking. Compare each with the frozen FTS baseline using [the same evaluation contract](docs/architecture/overview.md). Group identical train texts, exclude test collisions, freeze validation and document every parameter. Exit with reproducible document-level metrics, latency and resource measurements, error analysis and a recorded adopt/defer decision for each approach. Reserve test for a predeclared final comparison.
 
+### Task 022 · Private passage search and grounded answers
+
+The [workbench preview](docs/architecture/vector-answers.md) adds a bounded in-memory projection, optional local embeddings, BM25 fusion, extractive quotes and single-turn RAG. Keep the default lexical profiles and all benchmark gates independent. Verify database visibility, browser behavior, real provider compatibility, resource cost, answer quality and offline deployment separately. Phase 5 and MCP acceptance remain open.
+
 ## Phase 2B — Multilingual & Cross-lingual Retrieval
 
 Follow the [language-agnostic architecture](docs/architecture/overview.md#language-agnostic-architecture). This is future retrieval work. The core model must preserve original Unicode and allow unknown language from its first implementation.

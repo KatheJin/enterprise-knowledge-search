@@ -87,13 +87,16 @@ export async function request<T>(
   token?: string,
   data?: object,
   method?: string,
+  signal?: AbortSignal,
+  timeoutMs = 15000,
 ): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs)
   const response = await fetch("/api/v1/" + path, {
     method: method ?? (data ? "POST" : "GET"),
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
-    signal: AbortSignal.timeout(15000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: {
       ...(token ? { Authorization: "Bearer " + token } : {}),
       ...(data ? { "Content-Type": "application/json" } : {}),

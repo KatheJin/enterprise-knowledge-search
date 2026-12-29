@@ -22,6 +22,8 @@ Install the current Python lock, migrate and build the [React client](web-client
 
 For a reproducible generated example see the [workbench checks](web-client.md#workbench-acceptance). The previous [qualification](reports/local-knowledge.md) documents the earlier interface.
 
+For a private workspace, switch to [Vector & answers](architecture/vector-answers.md). Try **Find passages** or **Extract quotes** with `irrigation` in the generated examples. Select a citation to read its highlighted source on page two. The optional **Ask AI** action requires a trusted local generator. No additional database migration is needed beyond the workbench revision.
+
 Keep the complete checkout, local credentials, browser and machine account private. Do not expose this service to a network or install untrusted extensions. If a response is lost, check the library and index status before creating another workspace or publishing again. Use the [API boundary](local-api.md) for details.
 
 ## Operator commands

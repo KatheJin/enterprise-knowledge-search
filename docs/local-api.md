@@ -21,6 +21,8 @@ Use `http://127.0.0.1:8001` or the configured loopback port. Send JSON POST bodi
 | GET `/api/v1/corpora` | List the profile's currently readable scopes. A denied or unavailable scope is omitted. |
 | GET `/api/v1/corpora/{id}` and `/api/v1/corpora/{id}/index-status` | Return ID, label, kind, live count, coverage, epoch, state and searchability. |
 | GET `/api/v1/corpora/{id}/profiles` | Return available method names for this reader. FTS uses live coverage. A current index and a zero-term BM25 call through SearchService check BM25 availability. No posting lists, statistics or operator privileges are exposed. |
+| GET `/api/v1/corpora/{id}/passages` | Private library only. Return the configured semantic retrieval and answer generation flags without contacting any model. |
+| POST `/api/v1/vector/search`, `/api/v1/extract`, `/api/v1/ask` | [Private passage retrieval and RAG](architecture/vector-answers.md). Require a corpus UUID and a nonblank question in `query` up to 512 characters. Optionally select `profile`, `hybrid` and `top_k`. |
 | POST `/api/v1/search` | Require `corpus` UUID and `query` up to 2,048 characters. Optional `top_k` from 1 to 50 defaults to 10. Optional exact `language`, `source` UUID and signed `cursor`. Choose `profile` from `fts-en-or-v1` (default) and `bm25-en-v1`. Return the selected profile, eligible hits and the next cursor. |
 | GET `/api/v1/documents/{id}?corpus={id}` | Return the authorized current revision with body, language, title and locator. Compare the returned version with the hit before displaying. |
 

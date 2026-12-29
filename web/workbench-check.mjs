@@ -145,6 +145,7 @@ async function simulate(route, url) {
     })
   }
   if (path.endsWith("/profiles")) return send(["fts-en-or-v1", "bm25-en-v1"])
+  if (path.endsWith("/passages")) return send({ semantic: true, generate: true })
   const first = entries.get(names[0])
   const body = "😀 spring planting\n\nirrigation <script>bad()</script>"
   const at = Array.from(body.split("irrigation")[0]).length
@@ -155,6 +156,39 @@ async function simulate(route, url) {
     excerpt: body,
     score: 1,
     literal: { page: 2, start: at, end: at + 10, offset: at },
+  }
+  if (["/api/v1/vector/search", "/api/v1/extract", "/api/v1/ask"].includes(path)) {
+    if (control.deny) return error(403)
+    const status = path.endsWith("/ask")
+      ? "answered"
+      : path.endsWith("/extract")
+        ? "extracted"
+        : "search"
+    const passage = {
+      document_id: first.document_id,
+      version_id: first.version_id,
+      name: names[0],
+      page: 2,
+      start: at,
+      end: at + 10,
+      quote: "irrigation",
+      score: 0.8,
+    }
+    const claim = {
+      source: 1,
+      quote: passage.quote,
+      answer: status === "answered" ? "Refer to the guide." : passage.quote,
+      start: at,
+      end: at + 10,
+    }
+    return send({
+      status,
+      profile: data.profile,
+      hybrid: data.hybrid,
+      passages: 2,
+      hits: [passage],
+      claims: status === "search" ? [] : [claim],
+    })
   }
   if (path.endsWith("/search")) {
     if (control.searchDelay) await new Promise((resolve) => setTimeout(resolve, 450))
@@ -327,6 +361,43 @@ try {
     await click("Back to results")
     await see(hit)
   }
+  stage = "vector, hybrid and verified quote"
+  await click("Vector & answers")
+  const question = page.getByLabel("Question or search terms")
+  await question.fill("irrigation")
+  await click("Find passages")
+  await see(page.locator(".passage-results .hit").first())
+  await page.getByLabel("Include BM25").check()
+  await click("Extract quotes")
+  await shown("Quotes from your files")
+  await see(page.getByText(/Page 2 · Fusion/).first())
+  await page.setViewportSize({ width: 360, height: 850 })
+  await layout()
+  await click("Open citation 1")
+  await see(page.locator("article mark"))
+  assert.match(await page.locator("article mark").innerText(), /irrigation/i)
+  assert.equal(await page.getByLabel("PDF page", { exact: true }).inputValue(), "1")
+  await click("Back to results")
+  await page.setViewportSize({ width: 1360, height: 920 })
+  if (live) {
+    assert.ok(await button("Ask AI").isDisabled())
+  } else {
+    stage = "local model response fixture"
+    await page.getByLabel("Vectors", { exact: true }).selectOption("local-dense-v1")
+    await click("Ask AI")
+    await shown("Generated answer")
+    await shown("Refer to the guide.")
+    await shot("answer")
+    await click("Open citation 1")
+    await see(page.locator("article mark"))
+    await click("Back to results")
+    control.deny = true
+    await click("Ask AI")
+    await see(page.getByRole("alert"))
+    assert.equal(await page.locator(".claim,.passage-results .hit").count(), 0)
+    control.deny = false
+  }
+  await click("Keyword search")
   stage = "replay and update"
   await unlock()
   await upload([files[6]])
