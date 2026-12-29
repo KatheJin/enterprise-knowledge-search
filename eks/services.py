@@ -1,13 +1,14 @@
 """Internal application services for the static corpus foundation."""
 
 import logging
+from dataclasses import replace
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from eks import repository
-from eks.authorization import AccessDenied, AuthorizationService, Identity
+from eks.authorization import AccessDenied, AuthorizationService, Identity, bind_identity
 from eks.canonical import CanonicalInput, ImportResult
 from eks.models import DocumentVersion
 
@@ -20,6 +21,10 @@ class ImportConflict(Exception):
 
 class WriteRejected(Exception):
     """The requested transaction did not complete."""
+
+
+class StaleFile(Exception):
+    """The browser did not review this version."""
 
 
 class DocumentService:
@@ -75,13 +80,37 @@ class CorpusService:
         except SQLAlchemyError:
             raise AccessDenied() from None
 
+    def remove_file(self, actor, reader, corpus_id, source, document_id, expected):
+        if actor.tenant_id != reader.tenant_id or not all(
+            isinstance(x, UUID) for x in (source, document_id, expected)
+        ):
+            raise AccessDenied()
+        try:
+            with self.authorization.authorized(actor, corpus_id, "import") as db:
+                bind_identity(db, reader, corpus_id)
+                db.execute(text("SELECT library.pin_reader(NULL,NULL)"))
+                bind_identity(db, actor, corpus_id)
+                db.execute(
+                    text("SELECT library.detach_file(:src,:doc,:expected)"),
+                    dict(src=source, doc=document_id, expected=expected),
+                )
+        except SQLAlchemyError:
+            raise AccessDenied() from None
+
 
 class CanonicalWriteService:
     def __init__(self, authorization: AuthorizationService):
         self.authorization = authorization
 
     def ingest(
-        self, actor: Identity, corpus_id: UUID, item: CanonicalInput, *, original: bool = False
+        self,
+        actor: Identity,
+        corpus_id: UUID,
+        item: CanonicalInput,
+        *,
+        original: bool = False,
+        reader: Identity | None = None,
+        expected: UUID | None = None,
     ) -> ImportResult:
         try:
             with self.authorization.authorized(actor, corpus_id, "import") as session:
@@ -93,7 +122,34 @@ class CanonicalWriteService:
                     text("SELECT library.file_event(:source,:ext,:base)"),
                     dict(source=item.source_id, ext=item.external_id, base=item.event_key),
                 )
+                current = None
+                if reader:
+                    if reader.tenant_id != actor.tenant_id:
+                        raise AccessDenied()
+                    bind_identity(session, reader, corpus_id)
+                    params = dict(src=item.source_id, ext=item.external_id, t=reader.tenant_id)
+                    session.execute(text("SELECT library.pin_reader(:src,:ext)"), params)
+                    current = session.scalar(
+                        text("""
+                        SELECT v.version_id FROM eks.document d
+                        JOIN eks.document_version v USING(tenant_id,document_id)
+                        WHERE d.tenant_id=:t AND d.source_id=:src AND d.external_id=:ext
+                        AND v.revision=d.current_revision
+                    """),
+                        params,
+                    )
+                    if expected is not None and current != expected:
+                        raise StaleFile()
+                    bind_identity(session, actor, corpus_id)
                 result = repository.save(session, item.model_copy(update={"event_key": event}))
+                if current and not expected and not result.replayed:
+                    # A create raced with an update. Roll the entire transaction back.
+                    raise StaleFile()
+                if result.replayed and session.scalar(
+                    text("SELECT library.restore_file(:event,:payload)"),
+                    dict(event=event, payload=item.raw_payload),
+                ):
+                    result = replace(result, restored=True)
                 session.execute(
                     text("SELECT library.store_original(:event,:payload)"),
                     dict(event=event, payload=item.raw_payload),

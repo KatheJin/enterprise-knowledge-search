@@ -40,6 +40,19 @@ The companion can verify a key, create a workspace, import a file or publish a p
 
 File details include the format and extracted source positions. Use `GET /api/v1/documents/{id}/original?corpus={id}&version={id}` with the same bearer header. Only the authorized current version can return an octet-stream attachment. A missing, stale, corrupt or unauthorized payload produces the same generic denial. There is no filesystem URL.
 
+## Workbench protocol (0009_workbench)
+
+The signed `publish` action still builds FTS. A separate `publish_bm25` action accepts only the corpus and common command envelope. The companion captures the current FTS snapshot, builds within the BM25 limits and checks both grants and the captured snapshot again before switching the independent serving epoch. A command can fail while the previously published generation is still usable.
+
+Reader summaries include FTS coverage, exact snapshot freshness, BM25 availability and its independent epoch. `can_build_bm25` checks freshness and document count. Vocabulary and posting limits apply during construction. The two read-only POST routes below require a private assignment and a live reader session. Neither accepts a tenant or actor.
+
+| Route under `/api/v1/corpora/{id}` | Request and response |
+| --- | --- |
+| `/files` | Optional literal basename filter `name`, `limit` from 1 to 50 and signed `cursor`. Returns current visible files in document UUID order, including unindexed files. The cursor binds scope, filter, size, policy, versions and serving epochs. Refresh from page one after changes. |
+| `/review` | Up to 32 selected basenames. Returns current root version and revision in selection order, or null. Duplicate normalized names are rejected. |
+
+Signed uploads include the reviewed version as `expected` for updates. Without a version, an existing live file only permits an identical replay. A changed predecessor rejects the write. Reimporting an identical detached original can restore its link after verifying the stored bytes, observation and grants. The signed `remove` action requires the corpus, document, expected version and explicit `confirm` value `unlink`. It detaches only the current association. The original, observations, versions and indexes remain intact. A lost response requires a fresh inventory or status check.
+
 ## Task 001G verification
 
 With the API port free, run `python -m tools.web_check`. This command binds a private loopback socket before sending credentials, tests each real benchmark and releases its own server. Windows verified anonymous denial, login, coverage, two distinct pages, current detail, cursor rejection, CLI parity and logout. `python -m pytest -q` passed 157 tests and 7 subtests. The [synthetic API cases](../tests/application/test_web.py) include independent revocation, foreign scopes, origin checks, limits, expiry and redaction.

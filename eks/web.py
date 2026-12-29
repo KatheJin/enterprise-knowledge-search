@@ -92,6 +92,16 @@ class Login(Body):
     password: str = Field(min_length=1, max_length=128)
 
 
+class Inventory(Body):
+    name: str = Field(default="", max_length=160)
+    limit: StrictInt = Field(default=10, ge=1, le=50)
+    cursor: str | None = Field(default=None, max_length=1024)
+
+
+class Review(Body):
+    names: list[str] = Field(min_length=1, max_length=32)
+
+
 class Query(Body):
     corpus: UUID
     query: str = Field(max_length=2048)
@@ -204,7 +214,7 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
         assignment = lib.select(corpus)
         summary = lib.describe(corpus)
         available = [FTS] if summary.searchable else []
-        if summary.state == "ready":
+        if summary.bm_state == "ready":
             # Check the live serving path with zero terms. A revoked reader, missing
             # publication or stale statistics must never enable a BM25 selection.
             try:
@@ -216,6 +226,16 @@ def install(app: FastAPI, settings: Settings, web: WebProfile):
             else:
                 available.append(bm25.PROFILE)
         return available
+
+    @routes.post("/corpora/{corpus}/files")
+    def files(corpus: UUID, body: Inventory):
+        return library().files(corpus, body.name, body.limit, body.cursor)
+
+    @routes.post("/corpora/{corpus}/review")
+    def review(corpus: UUID, body: Review):
+        if any(len(name) > 160 for name in body.names):
+            raise InvalidPage()
+        return library().review(corpus, body.names)
 
     @routes.post("/search")
     def search(body: Query):

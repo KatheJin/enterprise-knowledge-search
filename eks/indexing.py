@@ -263,7 +263,7 @@ class IndexOperator:
                     self.record(db, generation, "failed")
             raise
 
-    def switch(self, generation: UUID, expected_epoch: int, *, rollback=False):
+    def switch(self, generation: UUID, expected_epoch: int, *, rollback=False, authorize=None):
         p = dict(**self.scope, g=generation, expected=expected_epoch, recipe=RECIPE)
         with self.session() as db:
             target = db.execute(
@@ -276,6 +276,8 @@ class IndexOperator:
             if target is None or (not rollback and target.base_epoch != expected_epoch):
                 raise InvalidBuild("Invalid predecessor")
             self.validate(db, generation)
+            if authorize:
+                authorize(db)
             p["rollback"] = rollback
             p["snapshot"] = target.snapshot_id
             result = db.execute(
