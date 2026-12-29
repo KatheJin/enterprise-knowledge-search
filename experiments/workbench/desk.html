@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>知识检索 · 本地核对台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142e33;background:#f3f5f2;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}header{color:#f8faf7;background:#113a39;padding:28px max(5%,(100% - 1130px)/2)}main{max-width:1160px;margin:auto;padding:24px 16px}h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(25px,4vw,38px);letter-spacing:.03em}header small{color:#a8e6cb;letter-spacing:.15em}header p{color:#d9ede6;font-size:15px}nav{display:flex;flex-wrap:wrap;gap:8px}button,select{font:inherit;border:1px solid #cdd8d2;background:white;color:inherit;padding:8px 13px;border-radius:8px;cursor:pointer;max-width:100%}button:hover{background:#e0efe9}button[aria-pressed=true],.go{background:#156655;color:white;border-color:#156655}button:focus-visible,select:focus-visible{outline:3px solid #dc8236}section,article{background:white;border:1px solid #dae1db;border-radius:15px;padding:clamp(14px,3vw,27px);min-width:0;overflow-wrap:anywhere}section{margin:18px 0}button:disabled{opacity:.5}aside,small{color:#566e70}aside{padding:9px 0}label{display:grid;color:#516a6d;font-size:14px;gap:4px}select{color:#142e33}mark{background:#ffe4a4}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:15px}td,th{text-align:right;padding:9px 3px;border-bottom:1px solid #e3e9e6}th:first-child,td:first-child{text-align:left}td:last-child{color:#156655;font-weight:650}progress{width:100%;accent-color:#137765}#choices{display:flex;gap:6px;flex-wrap:wrap}.split,#filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}.split{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}article{background:#f7f9f6}article+article{background:#fffaf0}#case{min-height:300px}#case button{margin:4px}#case h3{font-weight:500;font-size:20px}#summary{color:#126153;font-weight:650;margin:18px 0}#stats{overflow:auto}a{color:#116452}footer{font-size:14px;padding-bottom:28px}.label{font-size:14px;color:#246356}#source{white-space:pre-wrap}
+</style>
+<header><small>ENTERPRISE KNOWLEDGE SEARCH　/　026</small><h1>知识检索核对台</h1>
+<p>三分钟体验　① 比较跨页与完整证据　② 选择版本对照和断点续建　③ 在下方切换评测方法与语言</p>
+<small>离线 · 仅合成样本 · 无网络连接 · 不写入实际知识库</small></header>
+<main>
+<nav id="choices" aria-label="演示案例"></nav>
+<section id="case" aria-live="polite"></section>
+<section id="quality"><h2>质量与耗时对照</h2>
+<p>实测合成题。原版为 025.1 修复后，修订版加入 026A 证据检查。真实模型未测。</p>
+<div id="filters"></div><p id="summary"></p><div id="stats"></div>
+<aside>召回与 MRR 只统计可回答问题。完整事实按全部必需引文计。错误归属和限定缺失按预先标注的错误风险分类。延迟是单次运行每题均值，非硬件基准。检索模式不评判回答，空分母显示「—」。</aside></section>
+<footer>合成 Dense 使用替身。持久化哈希词频索引、临时 PostgreSQL、文件向量管道各自测量。此页不连接模型、数据库或用户文件。</footer></main>
+<script>
+"use strict";
+const data=/*GENERATED*/null;
+const $=id=>document.getElementById(id)
+function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function button(label,parent,action,on){const b=el("button",label,parent);b.onclick=action;if(on!==undefined)b.setAttribute("aria-pressed",String(on));return b}
+const names=["跨页拒答","完整事实","相似名称","明确双对象","版本对照","断点续建","撤权","不完整评测"]
+function show(i){
+ const out=$("case");out.replaceChildren()
+ for(const [j,b] of Array.from($("choices").children).entries())b.setAttribute("aria-pressed",String(i===j))
+ el("div",i<4?"TF-IDF 摘录 · 服务结果回放":i===4?"真实差异计算 · 恢复操作模拟":i===5?"双窗口与索引状态模拟 · 不执行写入":"失败处理 · 合成服务回放",out).className="label"
+ el("h2",names[i],out)
+ if(i<4){
+  const q=data.cases[i],panes=el("div","",out);panes.className="split"
+  const card=el("article","",panes),source=el("article","",panes)
+  el("h3",q.question,card)
+  if(!q.quotes.length)el("p",i===0?"证据不足。计费单位与适用对象跨页，不能只引用金额。":"证据不足。另一个对象的颜色不能补作当前对象的属性。",card)
+  function open(page,start,end){
+   source.replaceChildren()
+   el("small","原文 · 第 "+page+" 页",source)
+   const p=el("p","",source);p.id="source"
+   const chars=Array.from(q.pages[page-1])
+   if(start===undefined){p.textContent=chars.join("");return}
+   const base=Array.from(q.pages.slice(0,page-1).join("\n")).length+(page>1?1:0)
+   p.textContent=chars.slice(0,start-base).join("");el("mark",chars.slice(start-base,end-base).join(""),p)
+   p.append(chars.slice(end-base).join(""))
+   el("small","Unicode 偏移 ["+start+", "+end+")",source)
+  }
+  q.pages.forEach((_,n)=>button("第 "+(n+1)+" 页",card,()=>open(n+1)))
+  for(const [page,start,end,text] of q.quotes)button("核对引用 · "+text,card,()=>open(page,start,end))
+  open(1)
+ }else if(i===4){
+   const d=data.diff,panes=el("div","",out);panes.className="split"
+   for(const [side,text,title] of [["left",d.a,"历史 v1"],["right",d.b,"当前 v2"]]){
+    const node=el("article","",panes);el("b",title,node);const p=el("p","",node),chars=Array.from(text);let pos=0
+    for(const change of d.changes){let [a,b]=change[side];p.append(chars.slice(pos,a).join(""));if(b>a)el("mark",chars.slice(a,b).join(""),p);pos=b}
+    p.append(chars.slice(pos).join(""))
+   }
+   el("p","增加 "+d.added+" 个字符，移除 "+d.removed+" 个字符。",out)
+   const actions=el("div","",out)
+   button("恢复 v1",actions,()=>{actions.replaceChildren();el("p","确认以 v1 替代当前 v2？",actions);button("取消",actions,()=>show(4));button("确认恢复",actions,()=>{actions.replaceChildren();el("p","已追加 v3。旧索引没有切换，请另行发布。",actions)})})
+ }else if(i===5){
+   const steps=[["窗口 B 已提交首批，随后中断。窗口 A 保留旧视图。","窗口 A 刷新"],["已核对检查点。前 8 份不会重算。","续建剩余 2 份"],["候选完成，尚未提供检索。","审核发布"],["发布候选 G2，预期代次 1。","确认发布"],["窗口 B 已看到 G2。文件版本未改变。","审核回滚"],["确认回滚到 G1，预期代次 2。","确认回滚"],["代次 3 已回到 G1。撤权或删除的文件仍不可见。","从头体验"]]
+   function step(n){panel.replaceChildren();const [line,name]=steps[n];el("p",line,panel);const bar=el("progress","",panel);bar.max=10;bar.value=n<2?8:10
+    el("p","候选进度 "+bar.value+"/10 · 当前发布 "+(n===4||n===5?"G2":"G1"),panel)
+    button(name,panel,()=>step((n+1)%steps.length)).className="go"
+    if(n===3||n===5)button("取消",panel,()=>step(n-1))}
+   const panel=el("div","",out);step(0)
+ }else if(i===6){
+  el("p","MCP 只读工具 · 合成会话回放。切换界面语言，对照案例 2 的同版本引文。",out)
+  const lang=el("select","",out);lang.setAttribute("aria-label","回放界面语言")
+  for(const text of ["简体中文","日本語","English"])el("option",text,lang)
+  const hint=el("p","",out),msg=el("article","",out)
+  const open=button("",out,()=>{msg.textContent=data.reader.matched?data.reader.quote:"未验证"})
+  const change=()=>{const n=lang.selectedIndex
+   hint.textContent=["问题或检索词","質問または検索語","Question or search terms"][n]+" · "+data.cases[1].question
+   open.textContent=["打开引用","引用を開く","Open citation"][n]}
+  lang.onchange=change;change()
+  msg.textContent="search_documents → read_evidence · 已核对版本"
+  button("撤销授权并再次读取",out,ev=>{msg.textContent=data.access==="denied"&&data.reader.rejected?"访问已拒绝，未返回任何正文。":"未验证";ev.target.disabled=true;open.disabled=true})
+ }else{
+  el("p","记录缺少方法或必要分组时，禁止将缺失记录作为零分或正确拒答。",out)
+  button("验证缺项记录",out,e=>{el("p",data.damaged+" · 停止比较",out);e.target.disabled=true})
+ }
+}
+names.forEach((name,i)=>button((i+1)+" "+name,$("choices"),()=>show(i)))
+show(0)
+function choices(title,id,pairs){
+ const label=el("label",title,$("filters"));const s=el("select","",label);s.id=id
+ pairs.forEach(([v,t])=>{el("option",t,s).value=v})
+ s.onchange=refresh;return s
+}
+const set=choices("数据集","suite",[["harbor","Harbor · 108"],["original","Orchard + Field · 108"],["additional","附加 · 12"]])
+const method=choices("检索方法","method",[["tfidf","TF-IDF"],["synthetic_dense","合成 Dense"]])
+const mode=choices("回答模式","mode",[["extract","摘录原文"],["search","仅检索"],["first","首句替身"],["verbatim","原文提议替身"],["abstain","全部拒答对照"]])
+const lang=choices("题目语言","lang",[]),intent=choices("意图","intent",[])
+function refresh(){
+ $("stats").replaceChildren()
+ if(data.scores.status!=="COMPLETE"){$("summary").textContent="INCOMPLETE · 缺少完整且兼容的记录";return}
+ const match=e=>e.key.join("/")===[set.value,method.value,mode.value].join("/")
+ const a=data.scores.before.find(match).groups,b=data.scores.after.find(match).groups
+ function fill(s,prefix){
+  const old=s.value;s.replaceChildren();el("option","全部",s).value=""
+  for(const key of Object.keys(b).filter(k=>k.startsWith(prefix))){const v=key.slice(prefix.length);el("option",({zh:"中文",ja:"日本語",en:"English",mixed:"混合"})[v]||v,s).value=v}
+  if(Array.from(s.options).some(o=>o.value===old))s.value=old
+ }
+ fill(lang,"lang/");fill(intent,"intent/")
+ const key=lang.value&&intent.value?lang.value+"/"+intent.value:lang.value?"lang/"+lang.value:intent.value?"intent/"+intent.value:"all"
+ const l=a[key],r=b[key]
+ if(!l||!r){$("summary").textContent="此组合没有测量记录";return}
+ $("summary").textContent=r.n+" 道题 · 可回答 "+r.positive+" · 应拒答 "+r.negative
+ const t=el("table","",$("stats")),head=el("tr","",t)
+ for(const title of ["指标","原版","修订版","变化"])el("th",title,head)
+ function row(name,k,d){
+  const tr=el("tr","",t);el("td",name,tr)
+  for(const record of [l,r])el("td",record[k]===null||d&&!record[d]?"—":String(record[k])+(d?" / "+record[d]:""),tr)
+  const delta=+(r[k]-l[k]).toFixed(6)
+  el("td",r[k]===null||d&&(!r[d]||!l[d])?"—":(delta>0?"+":"")+delta,tr)
+ }
+ row("Recall@5 命中","hits","positive");row("MRR@10","mrr10")
+ if(mode.value!=="search")for(const args of [["完整事实","facts","positive"],["精确引文","exact","claims"],["正确拒答","correct","negative"],["误拒","missed","positive"],["错答","wrong","n"],["归属错答","attribution","n"],["限定错答","qualifier","n"],["超时","timeout","n"],["无效响应","invalid","n"]])row(...args)
+ row("平均耗时 ms","mean_ms")
+}
+refresh()
+</script></html>

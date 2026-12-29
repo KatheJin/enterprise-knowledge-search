@@ -21,6 +21,8 @@ Use `http://127.0.0.1:8001` or the configured loopback port. Send JSON POST bodi
 | GET `/api/v1/corpora` | List the profile's currently readable scopes. A denied or unavailable scope is omitted. |
 | GET `/api/v1/corpora/{id}` and `/api/v1/corpora/{id}/index-status` | Return ID, label, kind, live count, coverage, epoch, state and searchability. |
 | GET `/api/v1/corpora/{id}/profiles` | Return available method names for this reader. FTS uses live coverage. A current index and a zero-term BM25 call through SearchService check BM25 availability. No posting lists, statistics or operator privileges are exposed. |
+| GET `/api/v1/corpora/{id}/passages` | Private library only. Return the configured semantic retrieval and answer generation flags without contacting any model. |
+| POST `/api/v1/vector/search`, `/api/v1/extract`, `/api/v1/ask` | [Private passage retrieval and RAG](architecture/vector-answers.md). Require a corpus UUID and a nonblank question in `query` up to 512 characters. Optionally select `profile`, `hybrid` and `top_k`. |
 | POST `/api/v1/search` | Require `corpus` UUID and `query` up to 2,048 characters. Optional `top_k` from 1 to 50 defaults to 10. Optional exact `language`, `source` UUID and signed `cursor`. Choose `profile` from `fts-en-or-v1` (default) and `bm25-en-v1`. Return the selected profile, eligible hits and the next cursor. |
 | GET `/api/v1/documents/{id}?corpus={id}` | Return the authorized current revision with body, language, title and locator. Compare the returned version with the hit before displaying. |
 
@@ -40,6 +42,27 @@ The companion can verify a key, create a workspace, import a file or publish a p
 
 File details include the format and extracted source positions. Use `GET /api/v1/documents/{id}/original?corpus={id}&version={id}` with the same bearer header. Only the authorized current version can return an octet-stream attachment. A missing, stale, corrupt or unauthorized payload produces the same generic denial. There is no filesystem URL.
 
+## Workbench protocol (0010_review)
+
+The signed `publish` action still builds FTS. A separate `publish_bm25` action requires the reviewed `fts_epoch` and `bm_epoch` in the signed envelope. The companion captures the current FTS snapshot, builds within the BM25 limits and checks both grants and the captured snapshot again before switching the independent serving epoch. A command can fail while the previously published generation is still usable.
+
+Reader summaries include FTS coverage, exact snapshot freshness, BM25 availability and its independent epoch. `can_build_bm25` checks freshness and document count. Vocabulary and posting limits apply during construction. The two read-only POST routes below require a private assignment and a live reader session. Neither accepts a tenant or actor.
+
+| Route under `/api/v1/corpora/{id}` | Request and response |
+| --- | --- |
+| `/files` | Optional literal basename filter `name`, `limit` from 1 to 50 and signed `cursor`. Returns current visible files in document UUID order, including unindexed files. The cursor binds scope, filter, size, policy, versions and serving epochs. Refresh from page one after changes. |
+| `/review` | Up to 32 selected basenames. Returns the scope guard and an ordered array of current root version and revision in selection order, or null. Duplicate normalized names are rejected. |
+
+Signed uploads and removals require the `guard` returned by the latest review or inventory. The guard binds the tenant, corpus, reader and policy revision. A detach advances that revision even when the same version is relinked. After a detach or policy change, refresh and reselect pending files. Signed uploads include the reviewed version as `expected` for updates. Without a version, an existing live file only permits an identical replay. A changed predecessor rejects the write. Reimporting an identical detached original can restore its link after verifying the stored bytes, observation and grants. The signed `remove` action requires the corpus, document, expected version and explicit `confirm` value `unlink`. It detaches only the current association. The original, observations, versions and indexes remain intact. A lost response requires a fresh inventory or status check.
+
 ## Task 001G verification
 
 With the API port free, run `python -m tools.web_check`. This command binds a private loopback socket before sending credentials, tests each real benchmark and releases its own server. Windows verified anonymous denial, login, coverage, two distinct pages, current detail, cursor rejection, CLI parity and logout. `python -m pytest -q` passed 157 tests and 7 subtests. The [synthetic API cases](../tests/application/test_web.py) include independent revocation, foreign scopes, origin checks, limits, expiry and redaction.
+
+## Comparison and saved passages (0011_saved)
+
+Authenticated `POST /api/v1/compare` takes a private corpus, question in `query`, distinct `left` and `right` methods, and an optional `top_k` (1–10, default 8). Methods are `fts`, `bm25`, `tfidf`, `hybrid`, `dense` and `dense_hybrid`. Each window reports status, elapsed milliseconds and ranked document versions. The caller may compare ranks only when both windows are ready. An authorization or version conflict invalidates both. Passage responses identify components checked for this result, never a permanent health guarantee.
+
+With the [saved index preview](architecture/saved-passages.md) enabled, authenticated `GET /api/v1/corpora/{corpus}/saved` returns reviewed state. `POST /api/v1/saved/search` accepts only a private corpus, query and bounded top K. Results include the actual profile, epoch, staleness, coverage and current evidence. A missing or invalid generation rejects search. Partial coverage is explicit.
+
+Use the existing signed workspace endpoint for action `saved`. Include the corpus, operation, reviewed epoch, serial, stamp and target. Creation has a null target. Advance claims at most eight files. Pause invalidates an outstanding worker. Cancel and publish repeat the candidate ID in the confirmation field `confirm`. Rollback repeats the previous ID there. Every request needs a fresh signed nonce and timestamp. The reader API has no mutation endpoint without the companion.
