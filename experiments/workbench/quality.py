@@ -38,6 +38,16 @@ def check_quotes(answer, documents):
     return verified
 
 
+def facts_present(case, verified):
+    return all(
+        any(
+            name == case.target and number == page and fact in quote and fact in answer
+            for name, number, quote, answer in verified
+        )
+        for fact, page in ((case.fact, case.page), *case.additional)
+    )
+
+
 def evaluate(source, method, models=None, *, generate=False, cases=CASES):
     """Run sequentially on a single unchanged scope. Abort on any missing observation."""
     stamp = source.stamp()
@@ -99,15 +109,7 @@ def evaluate(source, method, models=None, *, generate=False, cases=CASES):
             rejects += int(result["status"] == "insufficient")
         else:
             missed += int(result["status"] == "insufficient")
-            support += int(
-                all(
-                    any(
-                        name == case.target and number == page and fact in quote and fact in answer
-                        for name, number, quote, answer in verified
-                    )
-                    for fact, page in ((case.fact, case.page), *case.additional)
-                )
-            )
+            support += int(facts_present(case, verified))
     if source.stamp() != stamp or len(calls) != len(cases):
         raise ValueError("Incomplete run")
     report = dict(
@@ -146,7 +148,7 @@ def measured(source, method, models=None, *, generate=False):
         tracemalloc.stop()
 
 
-def model_run(models, expected, headroom):
+def pinned_models(models, expected, headroom):
     """For an independently approved isolated foreground session with pinned digests only."""
     from time import monotonic
 
@@ -178,6 +180,11 @@ def model_run(models, expected, headroom):
 
     pinned = Pinned()
     pinned.verify()
+    return pinned
+
+
+def model_run(models, expected, headroom):
+    pinned = pinned_models(models, expected, headroom)
     report = measured(Orchard(), "dense", pinned, generate=True)
     pinned.verify()
     return report
@@ -192,11 +199,11 @@ def main():
     if not args.approved_isolated_models:
         print(json.dumps(measured(Orchard(), "tfidf")))
         return
-    # No discovery or network activity in default mode. Admission of the
-    # service and its environment remains an external operator responsibility.
+    # The legacy single-release entry also requires the external operator gate.
     from shutil import disk_usage
 
     from eks.local_models import local_headroom
+    from experiments.workbench.matrix import operator_gate
 
     try:
         models = Models.configured()
@@ -206,6 +213,7 @@ def main():
         }
 
         def check():
+            operator_gate(expected)
             if os.name != "nt" or disk_usage(".").free < 31 * 2**30:
                 raise ValueError
             local_headroom()
