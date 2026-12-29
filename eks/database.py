@@ -10,7 +10,7 @@ from sqlalchemy.pool import NullPool
 
 from eks.settings import Settings
 
-EXPECTED_REVISION = "0008_bm25"
+EXPECTED_REVISION = "0009_workbench"
 
 
 class RevisionMismatch(RuntimeError):

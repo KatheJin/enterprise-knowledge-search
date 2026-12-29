@@ -12,7 +12,8 @@ from uuid import UUID, uuid5
 from pydantic import SecretStr
 from sqlalchemy import text
 
-from eks.authorization import AccessDenied, AuthorizationService, Identity
+from eks.authorization import AccessDenied, AuthorizationService, Identity, bind_identity
+from eks.bm25_index import BM25Index
 from eks.file_input import LocalFile
 from eks.indexing import IndexOperator
 from eks.local_library import BINDINGS, private_reader
@@ -35,7 +36,9 @@ class Files:
     def release(self):
         return uuid5(self.corpus, NAMESPACE)
 
-    def put(self, auth: AuthorizationService, file: LocalFile, guard):
+    def put(
+        self, auth: AuthorizationService, file: LocalFile, guard, *, reader=None, expected=None
+    ):
         guard()
         start = perf_counter()
         parsed = file.parse()
@@ -43,9 +46,11 @@ class Files:
         parse_ms = (perf_counter() - start) * 1000
         guard()
         start = perf_counter()
-        saved = CanonicalWriteService(auth).ingest(self.actor, self.corpus, item, original=True)
+        saved = CanonicalWriteService(auth).ingest(
+            self.actor, self.corpus, item, original=True, reader=reader, expected=expected
+        )
         return dict(
-            status="unchanged" if saved.replayed else "saved",
+            status="restored" if saved.restored else "unchanged" if saved.replayed else "saved",
             revision=saved.revision,
             parse_ms=round(parse_ms, 2),
             write_ms=round((perf_counter() - start) * 1000, 2),
@@ -127,24 +132,44 @@ def enable(settings: Settings, folder: Path, corpus: UUID):
         return files
 
 
-def publish(auth: AuthorizationService, folder: Path, corpus: UUID, guard):
+def publish(auth: AuthorizationService, folder: Path, corpus: UUID, guard, *, bm25=False):
     reader = private_reader(folder, corpus).actor
     writer = importer(folder, corpus).actor
-    op = IndexOperator(auth.settings, reader.tenant_id, corpus)
+    op = (BM25Index if bm25 else IndexOperator)(auth.settings, reader.tenant_id, corpus)
+    actors = ((reader, "read"), (writer, "import"))
 
     def check():
         guard()
-        for actor, action in ((reader, "read"), (writer, "import")):
+        for actor, action in actors:
             with auth.authorized(actor, corpus, action):
                 pass
+
+    def authorize(db):
+        # Wait for competing edits before taking a fresh authorization snapshot.
+        db.execute(
+            text("""
+            SELECT 1 FROM eks.principal p JOIN eks.tenant_membership m USING(tenant_id,principal_id)
+            JOIN eks.corpus_grant g USING(tenant_id,principal_id)
+            WHERE p.tenant_id=:t AND g.corpus_id=:c AND p.principal_id IN (:r,:w)
+            ORDER BY p.principal_id FOR SHARE OF p,m,g
+        """),
+            dict(t=reader.tenant_id, c=corpus, r=reader.principal_id, w=writer.principal_id),
+        )
+        for actor, action in actors:
+            bind_identity(db, actor, corpus)
+            if not db.scalar(text("SELECT eks.allowed(:c,:action)"), dict(c=corpus, action=action)):
+                raise AccessDenied()
 
     check()
     start = perf_counter()
     build = op.capture()
     check()
-    op.build(build.generation)
+    if bm25:
+        op.build(build.generation, check)
+    else:
+        op.build(build.generation)
     check()
-    op.switch(build.generation, build.epoch)
+    op.switch(build.generation, build.epoch, authorize=authorize)
     return dict(
         status="published",
         documents=build.documents,

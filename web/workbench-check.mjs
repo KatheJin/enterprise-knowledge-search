@@ -1,0 +1,436 @@
+// Generated samples only. In live mode the test fixture owns a fresh loopback socket.
+import { chromium } from "playwright-core"
+import { randomBytes, randomUUID } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import assert from "node:assert/strict"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+let browser,
+  stage = "Chrome launch"
+const live = process.argv.includes("--live")
+const secret = () => randomBytes(32).toString("hex")
+const input = live
+  ? JSON.parse(
+      await new Promise((resolve) => {
+        let raw = ""
+        process.stdin.setEncoding("utf8")
+        process.stdin.on("data", (s) => (raw += s))
+        process.stdin.on("end", () => resolve(raw))
+      }),
+    )
+  : { password: secret(), operator: secret(), port: 40883 }
+const origin = "http://127.0.0.1:" + Number(input.port)
+const names = [
+  "Field guide.pdf",
+  "Trees.xlsx",
+  "Plots.csv",
+  "Observations.docx",
+  "Schedule.md",
+  "Checklist.html",
+  "Notes.txt",
+]
+const label = "Orchard Lab"
+const files = names.map((name) => ({
+  name,
+  mimeType: "application/octet-stream",
+  buffer: live ? Buffer.from(input.files[name], "base64") : Buffer.from("sample"),
+}))
+const failed = { ...files[0], name: "Damaged.pdf", buffer: Buffer.from("invalid") }
+const sample = (name, text) => ({ ...failed, name, buffer: Buffer.from(text) })
+const control = {
+  fail: false,
+  lost: false,
+  delay: false,
+  upload: 0,
+  commands: [],
+  searchDelay: false,
+  deny: false,
+}
+const summary = {
+  id: randomUUID(),
+  name: label,
+  kind: "knowledge_base",
+  documents: 0,
+  covered: 0,
+  epoch: 0,
+  state: "unbuilt",
+  bm_state: "unbuilt",
+  bm_epoch: 0,
+  can_build_bm25: false,
+  fresh: false,
+  searchable: false,
+}
+let created = false
+const entries = new Map()
+async function simulate(route, url) {
+  const req = route.request()
+  const path = url.pathname
+  if (!path.startsWith("/api/")) {
+    const asset = {
+      "/": "index.html",
+      "/assets/main.js": "dist/main.js",
+      "/assets/main.css": "dist/main.css",
+    }[path]
+    if (!asset) return route.fulfill({ status: 404 })
+    return route.fulfill({ path: fileURLToPath(new URL(asset, import.meta.url)) })
+  }
+  const send = (json) => route.fulfill({ json })
+  const error = (status) => route.fulfill({ status, json: {} })
+  const data = req.postDataJSON() ?? {}
+  if (path.endsWith("/session"))
+    return send({ token: secret(), expires_in: 1800, challenge: secret() })
+  if (control.expire) return error(401)
+  if (control.down) return error(503)
+  if (path.endsWith("/corpora")) return send(created ? [summary] : [])
+  if (path.endsWith("/workspace")) {
+    if (data.action === "unlock") return control.reject ? error(403) : send({ status: "unlocked" })
+    if (data.action === "create") {
+      created = true
+      return send({ corpus: summary.id, status: "created" })
+    }
+    if (data.action === "upload") {
+      control.upload++
+      if (control.delay) await new Promise((resolve) => setTimeout(resolve, 600))
+      if (data.name === "Damaged.pdf") return send({ status: "failed", error: "invalid_pdf" })
+      const old = entries.get(data.name)
+      if (old?.data === data.data) return send({ status: "unchanged", revision: old.revision })
+      const revision = (old?.revision ?? 0) + 1
+      entries.set(data.name, {
+        document_id: old?.document_id ?? randomUUID(),
+        version_id: randomUUID(),
+        name: data.name,
+        data: data.data,
+        revision,
+        at_root: true,
+        fts: false,
+      })
+      if (control.lost) {
+        control.lost = false
+        return route.abort()
+      }
+      return send({ status: "saved", revision })
+    }
+    if (data.action === "remove") {
+      for (const [k, v] of entries) if (v.version_id === data.expected) entries.delete(k)
+      return send({ status: "removed" })
+    }
+    if (data.action === "publish_bm25" && control.fail) return send({ status: "failed" })
+    const fts = data.action === "publish"
+    if (fts && control.changed)
+      return send({ status: "published", documents: entries.size, epoch: summary.epoch + 1 })
+    if (fts) for (const v of entries.values()) v.fts = true
+    else for (const v of entries.values()) v.bm25 = true
+    return send({
+      status: "published",
+      documents: entries.size,
+      epoch: fts ? ++summary.epoch : ++summary.bm_epoch,
+    })
+  }
+  const rows = [...entries.values()]
+  summary.documents = rows.length
+  summary.covered = rows.filter((v) => v.fts).length
+  summary.searchable = !!summary.covered
+  summary.fresh = summary.can_build_bm25 = !!rows.length && rows.every((v) => v.fts)
+  summary.state = !summary.epoch ? "unbuilt" : summary.fresh ? "ready" : "stale"
+  summary.bm_state = !summary.bm_epoch ? "unbuilt" : rows.every((v) => v.bm25) ? "ready" : "stale"
+  if (path.endsWith("/index-status")) return send(summary)
+  if (path.endsWith("/review")) return send(data.names.map((n) => entries.get(n) ?? null))
+  if (path.endsWith("/files")) {
+    const items = rows.filter((v) => v.name.includes(data.name))
+    const offset = Number(data.cursor ?? 0)
+    return send({
+      items: items.slice(offset, offset + 8),
+      cursor: items.length > offset + 8 ? String(offset + 8) : null,
+    })
+  }
+  if (path.endsWith("/profiles")) return send(["fts-en-or-v1", "bm25-en-v1"])
+  const first = entries.get(names[0])
+  const body = "😀 spring planting\n\nirrigation <script>bad()</script>"
+  const at = Array.from(body.split("irrigation")[0]).length
+  const hit = {
+    ...first,
+    title: "Field guide",
+    source_locator: names[0],
+    excerpt: body,
+    score: 1,
+    literal: { page: 2, start: at, end: at + 10, offset: at },
+  }
+  if (path.endsWith("/search")) {
+    if (control.searchDelay) await new Promise((resolve) => setTimeout(resolve, 450))
+    return send({
+      hits: data.query === "nothing" ? [] : [hit],
+      profile: data.profile,
+      cursor: null,
+    })
+  }
+  if (path.endsWith("/check")) return control.deny ? error(403) : send({ current: true })
+  if (path.endsWith("/original"))
+    return route.fulfill({
+      body: files[0].buffer,
+      headers: { "Content-Disposition": "attachment; filename=original.download" },
+    })
+  return send({
+    ...hit,
+    body,
+    file: {
+      format: "pdf",
+      positions: [
+        { number: 1, start: 0, end: at - 2 },
+        { number: 2, start: at, end: Array.from(body).length },
+      ],
+    },
+  })
+}
+
+try {
+  browser = await chromium.launch({ channel: "chrome", headless: true, chromiumSandbox: true })
+  const page = await browser.newPage({ viewport: { width: 1360, height: 920 } })
+  page.setDefaultTimeout(10000)
+  const problems = []
+  page.on("pageerror", () => problems.push("script"))
+  await page.route("**/*", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url())
+    if (url.origin !== origin || req.postData()?.includes(input.operator)) {
+      problems.push("boundary")
+      return route.abort()
+    }
+    if (url.pathname.endsWith("/workspace")) control.commands.push(req.postDataJSON().action)
+    if (live) return route.continue()
+    return simulate(route, url)
+  })
+  const button = (name) => page.getByRole("button", { name, exact: true })
+  const click = async (name) => button(name).click()
+  const see = async (locator) => locator.waitFor({ state: "visible" })
+  const shown = (text) => see(page.getByText(text, { exact: true }).first())
+  const picker = page.locator("input[type=file]:enabled")
+  const choose = async (batch) => {
+    await picker.waitFor({ state: "attached" })
+    await picker.setInputFiles(batch)
+  }
+  const upload = async (batch) => {
+    await choose(batch)
+    await click("Import " + batch.length + (batch.length === 1 ? " file" : " files"))
+  }
+  const layout = async () => {
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <= innerWidth &&
+          [...document.querySelectorAll("dialog[open]")].every(
+            (d) => d.scrollWidth <= d.clientWidth + 1,
+          ),
+      ),
+    )
+  }
+  const shot = async (name) => {
+    await layout()
+    if (!live && process.env.EKS_SYNTHETIC_SCREENSHOTS) {
+      assert.equal(await page.locator("input[type=password]").count(), 0)
+      await page.screenshot({ path: join(process.env.EKS_SYNTHETIC_SCREENSHOTS, name + ".png") })
+    }
+  }
+  const login = async () => {
+    await page.goto(origin)
+    await page.getByLabel("Local access key").fill(input.password)
+    await click("Sign in")
+    await see(button("Manage files"))
+  }
+  const unlock = async () => {
+    await click("Manage files")
+    await page.getByLabel("Operator key").fill(input.operator)
+    await click("Unlock tools")
+    await see(page.getByLabel("Destination"))
+  }
+  stage = "create private library"
+  await login()
+  if (!live) {
+    stage = "invalid signature"
+    control.reject = true
+    await click("Manage files")
+    await page.getByLabel("Operator key").fill(secret())
+    await click("Unlock tools")
+    await shown("Check your operator key.")
+    control.reject = false
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute("aria-label") === "Manage files",
+    )
+  }
+  await unlock()
+  await page.getByLabel("Knowledge base name").fill(label)
+  await click("Create knowledge base")
+  await shown("Empty library. Import a file before publishing.")
+  stage = "mixed batch"
+  await upload([...files, failed])
+  await shown("7 accepted · 1 failed")
+  if (!live) assert.equal(control.upload, 8)
+  stage = "single retry"
+  const [retry] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url() === origin + "/api/v1/workspace" &&
+        response.request().postDataJSON()?.action === "upload",
+    ),
+    click("Retry Damaged.pdf"),
+  ])
+  assert.equal((await retry.json()).status, "failed")
+  await picker.waitFor({ state: "attached" })
+  await see(page.locator(".inventory .file-entry").nth(6))
+  assert.equal(control.commands.filter((x) => x === "upload").length, 9)
+  stage = "both publications"
+  await click("Publish FTS then BM25")
+  await shown("Both methods are available. Return to search to compare results.")
+  assert.deepEqual(control.commands.slice(-2), ["publish", "publish_bm25"])
+  await shot("indexes")
+  if (!live) {
+    stage = "refuse chain on unexpected epoch"
+    const count = control.commands.length
+    control.changed = true
+    await click("Publish FTS then BM25")
+    await see(page.getByText(/Skipped · verify/))
+    control.changed = false
+    assert.deepEqual(control.commands.slice(count), ["publish"])
+  }
+  await click("Search knowledge base")
+  const search = async (q) => {
+    const field = page.getByLabel("Search this corpus")
+    await field.fill(q)
+    await field.press("Enter")
+  }
+  for (const profile of ["fts-en-or-v1", "bm25-en-v1"]) {
+    stage = "method and PDF evidence " + profile
+    const method = page.getByLabel("Method", { exact: true })
+    if (profile.startsWith("bm")) await method.selectOption(profile)
+    assert.equal(await method.inputValue(), profile)
+    await search("irrigation")
+    const hit = page.locator(".hit").first()
+    await see(hit)
+    assert.match(await hit.innerText(), /Page 2/)
+    await hit.click()
+    await see(page.locator("article mark"))
+    assert.equal(await page.getByLabel("PDF page", { exact: true }).inputValue(), "1")
+    assert.equal(await page.locator("article mark").innerText(), "irrigation")
+    assert.equal(await page.locator("article script").count(), 0)
+    await shot("reader")
+    await click("Previous PDF page")
+    await see(page.locator("article").filter({ hasText: "spring planting" }))
+    await page.getByLabel("Find literal text").fill("irrigation")
+    await click("Find next")
+    await see(page.locator("article mark"))
+    const ready = page.waitForEvent("download")
+    await click("Download original")
+    const downloaded = await ready
+    assert.equal(downloaded.suggestedFilename(), "original.download")
+    assert.ok((await readFile(await downloaded.path())).equals(files[0].buffer))
+    await click("Back to results")
+    await see(hit)
+  }
+  stage = "replay and update"
+  await unlock()
+  await upload([files[6]])
+  await shown("Unchanged · v1")
+  await upload([sample("Notes.txt", "A new version with a different word")])
+  await shown("Updated · v2")
+  await shown("Publish FTS to capture all current versions before building BM25.")
+  assert.ok(await button("Publish BM25").isDisabled())
+  await click("Publish FTS")
+  await shown("FTS is ready. Publish BM25 to enable the second search method.")
+  stage = "BM25 isolation"
+  if (!live) {
+    control.fail = true
+    await click("Publish BM25")
+    await shown("Last action · Build rejected")
+    await shown("FTS is ready. Publish BM25 to enable the second search method.")
+    control.fail = false
+  }
+  await click("Publish BM25")
+  await shown("Both methods are available. Return to search to compare results.")
+  stage = "inventory and focus"
+  const long = "x".repeat(145) + ".txt"
+  await upload([sample(long, "first"), sample("Other.txt", "second")])
+  await shown("2 accepted · 0 failed")
+  await click("Next files")
+  await click("Previous files")
+  await page.getByLabel("Filter by filename").fill("xxx")
+  await click("Refresh files")
+  await see(button("Remove " + long))
+  for (const width of [1024, 390, 340]) {
+    await page.setViewportSize({ width, height: 810 })
+    await layout()
+  }
+  await shot("narrow")
+  await click("Remove " + long)
+  await click("Keep file")
+  await click("Remove " + long)
+  await click("Confirm removal")
+  await shown("Link removed. Originals and history were retained.")
+  await shown("No matching files.")
+  await picker.waitFor({ state: "attached" })
+  await page.keyboard.press("Escape")
+  await see(page.getByRole("heading", { name: label, exact: true }))
+  stage = "reopen and reconcile"
+  await login()
+  await unlock()
+  await see(page.locator(".inventory .file-entry").nth(7))
+  assert.equal(await page.locator(".inventory .file-entry").count(), 8)
+  if (!live) {
+    stage = "lost response"
+    control.lost = true
+    let prior = control.upload
+    await upload([sample("Lost.txt", "response"), sample("Unsent.txt", "pending")])
+    await shown("Unknown · check files")
+    assert.equal(control.upload, prior + 1)
+    stage = "cancel batch"
+    control.delay = true
+    prior = control.upload
+    await upload([sample("One.txt", "file"), sample("Two.txt", "file")])
+    await click("Cancel queue")
+    await see(page.getByText(/Stopped the queue/))
+    assert.ok(control.upload <= prior + 1)
+    await click("Close tools")
+    stage = "late search"
+    control.searchDelay = true
+    await search("irrigation")
+    await click("Manage files")
+    await see(page.getByLabel("Operator key"))
+    await page.waitForTimeout(550)
+    assert.equal(await page.locator(".hit").count(), 0)
+    await click("Close tools")
+    control.searchDelay = false
+    stage = "no result and revocation"
+    await search("nothing")
+    await shown("No matches")
+    await search("irrigation")
+    await page.locator(".hit").first().click()
+    control.deny = true
+    await click("Previous PDF page")
+    await see(page.getByRole("alert"))
+    assert.equal(await page.locator("article,.hit").count(), 0)
+    stage = "unavailable and reconnect"
+    control.down = true
+    await page.getByTitle("Refresh library").click()
+    await shown("The local service is unavailable. Try again.")
+    control.down = false
+    await page.getByTitle("Refresh library").click()
+    await see(page.getByRole("heading", { name: label, exact: true }))
+    stage = "expired session"
+    control.expire = true
+    await page.getByTitle("Refresh library").click()
+    await see(page.getByLabel("Local access key"))
+    control.expire = false
+    await login()
+  } else await click("Close tools")
+  stage = "logout"
+  await click("Sign out")
+  await see(page.getByLabel("Local access key"))
+  assert.ok(await page.evaluate(() => !localStorage.length && !sessionStorage.length))
+  assert.equal(problems.length, 0)
+  console.log(live ? "Live browser passed" : "Simulated browser passed", browser.version())
+} catch (e) {
+  console.error("Browser check stopped at", stage, e.name)
+  process.exitCode = stage === "Chrome launch" ? 77 : 1
+} finally {
+  await browser?.close()
+}

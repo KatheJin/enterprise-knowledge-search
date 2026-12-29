@@ -22,8 +22,10 @@ from eks.authorization import AccessDenied, AuthorizationService
 from eks.bridge import MAX_MESSAGE, Relay
 from eks.database import build_engine
 from eks.file_input import FileRejected, LocalFile
+from eks.indexing import InvalidBuild
 from eks.knowledge import enable, importer, publish
 from eks.local_library import BINDINGS, manage, private_reader
+from eks.services import CorpusService, StaleFile
 from eks.settings import Settings
 from eks.startup import StartupError, inspect_app, serve
 from eks.web import WebProfile
@@ -46,7 +48,7 @@ class Create(Command):
 
 
 class Publish(Command):
-    action: Literal["publish"]
+    action: Literal["publish", "publish_bm25"]
     corpus: UUID
 
 
@@ -55,9 +57,20 @@ class Upload(Command):
     corpus: UUID
     name: str = Field(min_length=1, max_length=160)
     data: str = Field(max_length=5592408, repr=False)
+    expected: UUID | None = None
 
 
-Commands = TypeAdapter(Annotated[Unlock | Create | Publish | Upload, Field(discriminator="action")])
+class Remove(Command):
+    action: Literal["remove"]
+    corpus: UUID
+    document: UUID
+    expected: UUID
+    confirm: Literal["unlink"]
+
+
+Commands = TypeAdapter(
+    Annotated[Unlock | Create | Publish | Upload | Remove, Field(discriminator="action")]
+)
 
 
 def operator_key(folder: Path, *, pair=False):
@@ -113,16 +126,39 @@ class Operator:
             enable(self.auth.settings, self.folder, corpus)
             return dict(status="created", corpus=str(corpus))
         if isinstance(command, Publish):
-            return publish(self.auth, self.folder, command.corpus, self.guard)
-        if "/" in command.name:
+            try:
+                return publish(
+                    self.auth,
+                    self.folder,
+                    command.corpus,
+                    self.guard,
+                    bm25=command.action == "publish_bm25",
+                )
+            except InvalidBuild:
+                return dict(status="failed", error="publication_rejected")
+        if isinstance(command, Upload) and "/" in command.name:
             raise AccessDenied()
         reader = private_reader(self.folder, command.corpus)
         with self.auth.authorized(reader.actor, command.corpus, "read"):
             pass
         files = importer(self.folder, command.corpus)
+        if isinstance(command, Remove):
+            CorpusService(self.auth).remove_file(
+                files.actor,
+                reader.actor,
+                command.corpus,
+                files.source,
+                command.document,
+                command.expected,
+            )
+            return dict(status="removed")
         try:
             file = LocalFile(command.name, base64.b64decode(command.data, validate=True))
-            return files.put(self.auth, file, self.guard)
+            return files.put(
+                self.auth, file, self.guard, reader=reader.actor, expected=command.expected
+            )
+        except StaleFile:
+            return dict(status="failed", error="stale_version")
         except FileRejected as exc:
             return dict(status="failed", error=str(exc))
 

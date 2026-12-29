@@ -1,0 +1,509 @@
+import { useEffect, useRef, useState } from "react"
+import { CheckCircle2, FileUp, Layers, RefreshCw, Trash2 } from "lucide-react"
+import { Failure, request, type Corpus, type Session } from "./api"
+
+type Version = { version_id: string; revision: number }
+type Item = Version & {
+  document_id: string
+  name: string
+  fts: boolean
+  bm25: boolean
+  at_root: boolean
+}
+type List = { items: Item[]; cursor: string | null }
+type Row = { file: File; before: Version | null; result?: Result }
+export type Result = {
+  status: string
+  corpus?: string
+  revision?: number
+  error?: string
+  documents?: number
+  epoch?: number
+}
+export type Action =
+  | { action: "create"; name: string }
+  | { action: "unlock" }
+  | { action: "upload"; name: string; data: string; expected: string | null }
+  | { action: "remove"; document: string; expected: string; confirm: "unlink" }
+  | { action: "publish" | "publish_bm25" }
+type Props = {
+  id: string
+  session: Session
+  busy: string
+  run: (label: string, action: () => Promise<void>) => Promise<void>
+  send: (action: Action) => Promise<Result>
+  close: () => void
+}
+const endpoint = (id: string) => "corpora/" + id
+async function encode(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let raw = ""
+  for (let at = 0; at < bytes.length; at += 8192)
+    raw += String.fromCharCode(...bytes.subarray(at, at + 8192))
+  return btoa(raw)
+}
+function outcome(row: Row) {
+  const r = row.result
+  if (!r) return row.before ? "Update v" + row.before.revision : "Queued"
+  if (r.status === "failed")
+    return r.error === "stale_version"
+      ? "Version changed · reselect"
+      : r.error === "ocr_unavailable"
+        ? "No text · OCR unavailable"
+        : (r.error ?? "Failed").replaceAll("_", " ")
+  if (r.status === "unknown") return "Unknown · check files"
+  const kind =
+    r.status === "restored"
+      ? "Reattached"
+      : r.status === "unchanged"
+        ? "Unchanged"
+        : row.before
+          ? "Updated"
+          : "Imported"
+  return kind + " · v" + r.revision
+}
+
+type Operation = "FTS" | "BM25"
+export function Files({ id, session, busy, run, send, close }: Props) {
+  const [info, setInfo] = useState<Corpus>()
+  const [last, setLast] = useState<Partial<Record<Operation, string>>>({})
+  const [phase, setPhase] = useState("")
+  const [rows, setRows] = useState<Row[]>([])
+  const [notice, setNotice] = useState("")
+  const [list, setList] = useState<List>()
+  const [filter, setFilter] = useState("")
+  const [pages, setPages] = useState<(string | null)[]>([null])
+  const [confirm, setConfirm] = useState<Item>()
+  const [warning, setWarning] = useState("")
+  const cancelled = useRef(false)
+  const alive = useRef(true)
+  const statusPath = endpoint(id) + "/index-status"
+  const check = () => {
+    if (!alive.current) throw new Error("closed")
+  }
+  async function refresh(history: (string | null)[] = [null], name = filter) {
+    setInfo(undefined)
+    setList(undefined)
+    setConfirm(undefined)
+    const status = await request<Corpus>(statusPath, session.token)
+    check()
+    if (status.id !== id || status.kind !== "knowledge_base") throw new Failure(403)
+    setInfo(status)
+    const page = await request<List>(endpoint(id) + "/files", session.token, {
+      name,
+      limit: 8,
+      cursor: history.at(-1),
+    })
+    check()
+    setPages(history)
+    setList(page)
+    return status
+  }
+  useEffect(() => {
+    alive.current = true
+    void run("Checking files", async () => {
+      await refresh()
+    })
+    return () => {
+      alive.current = false
+      cancelled.current = true
+    }
+  }, [])
+  async function choose(files: File[]) {
+    setWarning("")
+    setRows([])
+    setNotice("")
+    if (!files.length) return
+    if (
+      files.length > 32 ||
+      files.reduce((n, f) => n + f.size, 0) > 32 * 1024 ** 2 ||
+      files.some(
+        (f) => !f.size || f.size > 4 * 1024 ** 2 || !f.name || Array.from(f.name).length > 160,
+      )
+    ) {
+      setWarning(
+        "Choose up to 32 nonempty files, 4 MiB each and 32 MiB total. Names may contain up to 160 characters.",
+      )
+      return
+    }
+    try {
+      const before = await request<(Version | null)[]>(endpoint(id) + "/review", session.token, {
+        names: files.map((f) => f.name),
+      })
+      if (before.length !== files.length) throw new Failure(500)
+      setRows(files.map((file, i) => ({ file, before: before[i] })))
+    } catch (e) {
+      if (e instanceof Failure && e.status === 422)
+        setWarning(
+          "Choose distinct, valid filenames. Case and Unicode equivalents can refer to the same file.",
+        )
+      else throw e
+    }
+  }
+  const pending = rows.filter((r) => !r.result)
+  const bad = rows.filter((r) => r.result?.status === "failed")
+  const unknown = rows.filter((r) => r.result?.status === "unknown")
+  const accepted = rows.length - pending.length - bad.length - unknown.length
+  async function upload(batch: Row[]) {
+    cancelled.current = false
+    setNotice("")
+    setWarning("")
+    let next = rows
+    try {
+      for (const row of batch) {
+        if (cancelled.current) break
+        check()
+        setPhase("Importing " + row.file.name)
+        const data = await encode(row.file)
+        if (cancelled.current) break
+        check()
+        let result: Result = { status: "unknown" }
+        try {
+          const reply = await send({
+            action: "upload",
+            name: row.file.name,
+            data,
+            expected: row.before?.version_id ?? null,
+          })
+          if (
+            reply.status !== "failed" &&
+            (!["saved", "unchanged", "restored"].includes(reply.status) || !reply.revision)
+          )
+            throw new Failure(500)
+          result = reply
+        } finally {
+          next = next.map((r) => (r === row ? { ...r, result } : r))
+          setRows(next)
+        }
+      }
+      if (cancelled.current)
+        setNotice(
+          "Stopped the queue. Any file already sent may have committed. Review the results below.",
+        )
+    } finally {
+      setPhase("")
+      if (alive.current) await refresh()
+    }
+  }
+  async function publish(method: Operation) {
+    check()
+    setPhase("Building and publishing " + method)
+    const record = (value: string) => setLast((prev) => ({ ...prev, [method]: value }))
+    record("In progress")
+    let result: Result
+    let status: Corpus | undefined
+    try {
+      result = await send({ action: method === "FTS" ? "publish" : "publish_bm25" })
+      if (result.status === "failed") {
+        record("Build rejected")
+        return false
+      }
+      if (result.status !== "published" || !result.epoch || !result.documents)
+        throw new Failure(500)
+      record("Published · " + result.documents + " indexed · epoch " + result.epoch)
+    } catch (e) {
+      record("Outcome unknown · refresh before retrying")
+      throw e
+    } finally {
+      setPhase("")
+      if (alive.current) status = await refresh()
+    }
+    if (method === "FTS" && status) {
+      check()
+      return status.id === id && status.epoch === result.epoch && status.can_build_bm25
+    }
+    return true
+  }
+  async function both() {
+    setLast({ BM25: "Waiting for FTS" })
+    let ready = false
+    try {
+      ready = await publish("FTS")
+    } finally {
+      if (!ready)
+        setLast((prev) => ({ ...prev, BM25: "Skipped · verify the current FTS snapshot" }))
+    }
+    if (ready) await publish("BM25")
+  }
+  async function remove(item: Item) {
+    setNotice("")
+    setConfirm(undefined)
+    try {
+      const result = await send({
+        action: "remove",
+        document: item.document_id,
+        expected: item.version_id,
+        confirm: "unlink",
+      })
+      if (result.status !== "removed") throw new Failure(500)
+      setNotice("Link removed. Originals and history were retained.")
+      setRows([])
+    } catch (e) {
+      setNotice("Removal not confirmed. Check the latest file list before trying again.")
+      throw e
+    } finally {
+      if (alive.current) await refresh()
+    }
+  }
+  const advice = !info
+    ? "Refresh to check availability."
+    : !info.documents
+      ? "Empty library. Import a file before publishing."
+      : !info.fresh
+        ? "Publish FTS to capture all current versions before building BM25."
+        : !info.can_build_bm25
+          ? "This snapshot exceeds the BM25 document budget."
+          : info.bm_state !== "ready"
+            ? "FTS is ready. Publish BM25 to enable the second search method."
+            : "Both methods are available. Return to search to compare results."
+  const published = Object.values(last).some((s) => s.startsWith("Published"))
+  return (
+    <>
+      <div className="desk-status">
+        {(["FTS", "BM25"] as const).map((method) => {
+          const full = method === "FTS"
+          const state = !info
+            ? "Refresh needed"
+            : !info.documents
+              ? "Empty"
+              : full
+                ? info.state
+                : info.bm_state
+          return (
+            <section key={method}>
+              <div>
+                <b>{method}</b>
+                <strong className={state === "ready" ? "good" : ""}>{state}</strong>
+              </div>
+              <small>
+                {!info
+                  ? "Checking availability"
+                  : full
+                    ? info.covered + " of " + info.documents + " searchable · epoch " + info.epoch
+                    : "Independent index · epoch " + info.bm_epoch}
+              </small>
+              {last[method] && <p>Last action · {last[method]}</p>}
+              <button
+                disabled={!!busy || !info?.documents || (!full && !info.can_build_bm25)}
+                onClick={() =>
+                  run("Publishing", async () => {
+                    await publish(method)
+                  })
+                }
+              >
+                <Layers />
+                Publish {method}
+              </button>
+            </section>
+          )
+        })}
+      </div>
+      <p>{advice}</p>
+      <div className="desk-actions">
+        <button
+          className="primary"
+          disabled={!!busy || !info?.documents}
+          onClick={() => run("Publishing", both)}
+        >
+          Publish FTS then BM25
+        </button>
+        <button disabled={!!busy} onClick={close}>
+          {published ? "Search knowledge base" : "Back to library"}
+        </button>
+      </div>
+      {busy && (
+        <p role="status" className="working">
+          {phase || busy}…
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {warning && <p role="alert">{warning}</p>}
+      <h3>Import files</h3>
+      <div className="picker">
+        <input
+          type="file"
+          multiple
+          disabled={!!busy}
+          aria-label="Choose files"
+          accept=".txt,.md,.markdown,.html,.htm,.docx,.pdf,.csv,.xlsx"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? [])
+            e.target.value = ""
+            void run("Checking current versions", () => choose(files))
+          }}
+        />
+        <FileUp />
+        <b>Choose files</b>
+        <small>PDF, DOCX, Markdown, HTML, TXT, CSV or XLSX</small>
+        <small>32 files · 4 MiB each · 32 MiB total</small>
+      </div>
+      <p>Matching names update root files. Files from subfolders keep their own identity.</p>
+      {!!rows.length && (
+        <>
+          <div className="desk-actions">
+            <b>
+              {rows.length} selected · {rows.length - pending.length} processed
+            </b>
+            {busy === "Importing" ? (
+              <button
+                onClick={() => {
+                  cancelled.current = true
+                  setNotice("Stopping after the current request…")
+                }}
+              >
+                Cancel queue
+              </button>
+            ) : (
+              !!pending.length && (
+                <button
+                  className="primary"
+                  disabled={!!busy}
+                  onClick={() => run("Importing", () => upload(pending))}
+                >
+                  Import {pending.length} {pending.length === 1 ? "file" : "files"}
+                </button>
+              )
+            )}
+          </div>
+          <ul aria-label="Import results">
+            {[...rows]
+              .sort((a, b) => Number(bad.includes(b)) - Number(bad.includes(a)))
+              .map((r) => (
+                <li key={r.file.name}>
+                  <span>{r.file.name}</span>
+                  <b
+                    className={
+                      bad.includes(r) || unknown.includes(r) ? "bad" : r.result ? "good" : ""
+                    }
+                  >
+                    {r.result && !bad.includes(r) && !unknown.includes(r) && <CheckCircle2 />}
+                    {outcome(r)}
+                  </b>
+                  {bad.includes(r) && r.result?.error !== "stale_version" && (
+                    <button
+                      disabled={!!busy}
+                      aria-label={"Retry " + r.file.name}
+                      onClick={() => run("Importing", () => upload([r]))}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </li>
+              ))}
+          </ul>
+          <p role="status">
+            {accepted} accepted · {bad.length} failed
+            {unknown.length > 0 && " · " + unknown.length + " unknown"}
+          </p>
+          {!!bad.length && (
+            <p>
+              Retry uses the selected bytes. Choose the corrected file again after editing it or if
+              its version changed.
+            </p>
+          )}
+          {!!unknown.length && (
+            <p>Check the file list before selecting these files again. No automatic retry.</p>
+          )}
+        </>
+      )}
+      <h3>Current files{info ? " · " + info.documents : ""}</h3>
+      <form
+        className="filter"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void run("Refreshing", async () => {
+            await refresh()
+          })
+        }}
+      >
+        <input
+          aria-label="Filter by filename"
+          placeholder="Filter by filename"
+          maxLength={160}
+          value={filter}
+          disabled={!!busy}
+          onChange={(e) => {
+            setFilter(e.target.value)
+            setList(undefined)
+            setConfirm(undefined)
+          }}
+        />
+        <button disabled={!!busy}>
+          <RefreshCw />
+          Refresh files
+        </button>
+      </form>
+      {list && !list.items.length && <p>{filter ? "No matching files." : "No current files."}</p>}
+      {list && (
+        <div className="inventory">
+          {list.items.map((item) => (
+            <div className="file-entry" key={item.document_id}>
+              <div>
+                <b>{item.name}</b> · v{item.revision}
+                {!item.at_root && " · Subfolder"}
+                <small>
+                  {item.fts ? "FTS covered" : "FTS pending"} ·{" "}
+                  {item.bm25 ? "BM25 covered" : "BM25 unavailable"}
+                </small>
+              </div>
+              {confirm === item ? (
+                <div className="confirm">
+                  <p>
+                    Remove only this link from {info?.name}? The original and history stay stored.
+                  </p>
+                  <button disabled={!!busy} onClick={() => setConfirm(undefined)}>
+                    Keep file
+                  </button>
+                  <button
+                    className="bad"
+                    disabled={!!busy}
+                    onClick={() => run("Removing", () => remove(item))}
+                  >
+                    Confirm removal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  disabled={!!busy || !item.at_root}
+                  aria-label={"Remove " + item.name}
+                  onClick={() => setConfirm(item)}
+                >
+                  <Trash2 />
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {list.items.some((item) => !item.at_root) && (
+            <p>Subfolder names may be ambiguous. Manage them using their original relative keys.</p>
+          )}
+          {(list.cursor || pages.length > 1) && (
+            <div className="pagination">
+              <button
+                disabled={!!busy || pages.length < 2}
+                onClick={() =>
+                  run("Loading files", async () => {
+                    await refresh(pages.slice(0, -1))
+                  })
+                }
+              >
+                Previous files
+              </button>
+              Page {pages.length}
+              <button
+                disabled={!!busy || !list.cursor}
+                onClick={() =>
+                  run("Loading files", async () => {
+                    await refresh([...pages, list.cursor])
+                  })
+                }
+              >
+                Next files
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
