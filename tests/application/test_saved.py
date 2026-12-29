@@ -288,3 +288,97 @@ class TestSaved:
         cmd("advance")
         cmd("publish")
         assert saved.state(source)["epoch"] == 1
+
+    def test_resource_stop_and_partial_revocation(self, lab, monkeypatch):
+        source, builder, _, put, owner, cmd = lab
+        for i in range(9):
+            put(f"Station{i}.txt")
+        cmd("create")
+        cmd("advance")
+        previous = saved.state(source)
+        assert previous["processed"] == 8
+
+        def reserve():
+            raise MemoryError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(builder, "guard", reserve)
+            with pytest.raises(MemoryError):
+                cmd("advance")
+        assert saved.state(source) == previous
+        cmd("advance")
+        cmd("publish")
+        initial = saved.search(source, "spring", 10, lambda: None)
+        assert len(initial["hits"]) == 9
+        removed = initial["hits"][0]["document_id"]
+        with owner() as db:
+            db.execute(
+                text(
+                    "UPDATE eks.document SET tombstoned_at=clock_timestamp() WHERE document_id=:d"
+                ),
+                dict(d=removed),
+            )
+        after = saved.search(source, "spring", 3, lambda: None)
+        assert after["hits"] == initial["hits"][1:4] and after["stale"]
+        with owner() as db:
+            assert (
+                db.scalar(
+                    text("""
+                SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
+                WHERE n.nspname='shelf' AND c.relrowsecurity AND c.relforcerowsecurity
+            """)
+                )
+                == 5
+            )
+            db.execute(
+                text("SELECT set_config('eks.corpus_id',:other,true)"), dict(other=str(uuid4()))
+            )
+            assert db.scalar(text("SELECT count(*) FROM shelf.block")) == 0
+
+    def test_saved_signature_gate(self, lab, auth, tmp_path):
+        import hmac
+        import secrets
+        import time
+
+        from tools.workbench import Operator, operator_key
+
+        source, _, _, put, _, cmd = lab
+        put()
+        key = operator_key(tmp_path, pair=True)
+        session = secrets.token_bytes(32)
+        raw = (
+            cmd("create", execute=False)
+            .model_copy(update={"issued": int(time.time() * 1000)})
+            .model_dump_json()
+            .encode()
+        )
+        for enabled in (False, True):
+            operator = Operator(auth, tmp_path, lambda: None, saved=enabled)
+            signature = hmac.digest(
+                key, (operator.instance + session.hex() + ".").encode() + raw, "sha256"
+            )
+            with pytest.raises(AccessDenied):
+                operator.submit(session, bytes(32), raw)
+            if not enabled:
+                with pytest.raises(AccessDenied):
+                    operator.submit(session, signature, raw)
+                assert saved.state(source)["serial"] == 0
+                continue
+            assert operator.submit(session, signature, raw)["status"] == "recorded"
+            with pytest.raises(AccessDenied):
+                operator.submit(session, signature, raw)
+            assert saved.state(source)["serial"] == 1
+
+
+def test_identical_hash_buckets_and_tiny_capacity(tmp_path):
+    from experiments.workbench.saved_capacity import measure, original
+
+    doc = Document(
+        uuid4(),
+        uuid4(),
+        "fixture",
+        ("orchard Spring 周期 春の庭園 🌱 " * 13) + " ".join(f"term{i}" for i in range(470)),
+    )
+    assert original(doc) == saved.blocks(doc)
+    result = measure(tmp_path, 100, 1, False)
+    assert result["complete"] and result["recomputed"] == 1 and result["resumed"] == 92

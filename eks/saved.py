@@ -20,7 +20,11 @@ MAX_BODY = 32768
 
 
 def vector(value):
-    return dict(Counter(str(sha256(t.encode()).digest()[0]) for t in terms(value)))
+    # Count within a single bounded passage. Distinct words can share a bucket.
+    buckets = Counter()
+    for token, count in Counter(terms(value)).items():
+        buckets[str(sha256(token.encode()).digest()[0])] += count
+    return dict(buckets)
 
 
 def blocks(doc):
