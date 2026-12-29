@@ -35,7 +35,7 @@ def blocks(doc):
 
 def state(source):
     with source.read() as db:
-        row = db.scalar(text("SELECT library.saved_state()"))
+        row = db.scalar(text("SELECT library.saved_overview()"))
         if not row:
             raise AccessDenied()
         return row

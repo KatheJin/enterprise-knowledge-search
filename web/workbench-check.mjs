@@ -154,7 +154,7 @@ async function simulate(route, url) {
   if (path.endsWith("/saved")) {
     if (control.lateIndex) await new Promise(resolve=>setTimeout(resolve,450))
     return send({enabled:true,state:control.pendingBuild?"queued":"idle",epoch:0,serial:1,
-      coverage:0,stamp:guard,candidate:control.pendingBuild??null,total:rows.length,
+      current_count:rows.length,published:0,coverage:0,stamp:guard,candidate:control.pendingBuild??null,total:rows.length,
       chunks:0,processed:0,reused:0})
   }
   if (path.endsWith("/review")) return send({ guard, items: data.names.map((n) => entries.get(n) ?? null) })
@@ -365,6 +365,52 @@ try {
   await page.getByLabel("Knowledge base name").fill(label)
   await click("Create knowledge base")
   await shown("Empty library. Import a file before publishing.")
+  if (live) {
+    stage = "two windows empty to one to two"
+    const observer = await context.newPage()
+    observer.setDefaultTimeout(10000)
+    observer.on("pageerror",()=>problems.push("script"))
+    await observer.route("**/*", route => {
+      const req = route.request()
+      return new URL(req.url()).origin === origin && !req.postData()?.includes(input.operator)
+        ? route.continue() : route.abort()
+    })
+    const inspect = async () => {
+      const press = name => observer.getByRole("button",{name,exact:true}).click()
+      await observer.goto(origin)
+      await observer.getByLabel("Local access key").fill(input.password)
+      await press("Sign in")
+      await press("Manage files")
+      await observer.getByLabel("Operator key").fill(input.operator)
+      await press("Unlock tools")
+      await see(observer.getByRole("button",{name:"Refresh index"}))
+    }
+    const refresh = async (count,covered) => {
+      const [response] = await Promise.all([
+        observer.waitForResponse(r=>r.url().endsWith("/saved")),
+        observer.getByRole("button",{name:"Refresh index"}).click()
+      ])
+      assert.equal((await response.json()).current_count,count)
+      await see(observer.getByText(new RegExp(covered+" of "+count+" files covered")))
+      assert.equal(await observer.getByRole("button",{name:"Create saved index"}).isDisabled(),count===0)
+    }
+    await inspect()
+    await refresh(0,0)
+    await upload([files[0]])
+    await see(page.locator(".inventory .file-entry").first())
+    await refresh(1,0)
+    await inspect()
+    await see(observer.getByText(/0 of 1 files covered/))
+    await upload([files[1]])
+    await see(page.locator(".inventory .file-entry").nth(1))
+    await click("Create saved index")
+    await click("Resume build")
+    await click("Publish saved index")
+    await click("Confirm publish")
+    await see(page.getByText(/Epoch 1 .*2 of 2 files covered/))
+    await refresh(2,2)
+    await observer.close()
+  }
   stage = "mixed batch"
   await upload([...files, failed])
   await shown("7 accepted · 1 failed")
@@ -381,7 +427,7 @@ try {
   assert.equal((await retry.json()).status, "failed")
   await picker.waitFor({ state: "attached" })
   await see(page.locator(".inventory .file-entry").nth(6))
-  assert.equal(control.commands.filter((x) => x === "upload").length, 9)
+  assert.equal(control.commands.filter((x) => x === "upload").length, live ? 11 : 9)
   stage = "both publications"
   await click("Publish FTS then BM25")
   await shown("Both methods are available. Return to search to compare results.")
@@ -425,7 +471,7 @@ try {
     await click("Keep current state")
     await click("Publish saved index")
     await click("Confirm publish")
-    await see(page.getByText(/Epoch 1 .*7 of 7 files covered/))
+    await see(page.getByText(/Epoch 2 .*7 of 7 files covered/))
   } else {
     stage="interrupted saved response"
     control.lostIndex=true
@@ -538,7 +584,7 @@ try {
   if(live){
     stage="exact saved passage and page"
     await click("Search saved index")
-    await see(page.getByText(/hashed terms only .*epoch 1/))
+    await see(page.getByText(/hashed terms only .*epoch 2/))
     await page.locator(".passage-results .hit").filter({hasText:"Field guide.pdf"}).click()
     await see(page.locator("article mark").filter({hasText:/irrigation/i}))
     assert.equal(await page.getByLabel("PDF page",{exact:true}).inputValue(),"1")
@@ -668,11 +714,11 @@ try {
     await see(page.getByText(/7 of 7 complete/))
     await click("Publish saved index")
     await click("Confirm publish")
-    await see(page.getByText(/Epoch 2 .*7 of 7 files covered/))
+    await see(page.getByText(/Epoch 3 .*7 of 7 files covered/))
     stage="saved rollback with one stale member"
     await click("Roll back index")
     await click("Confirm rollback")
-    await see(page.getByText(/Epoch 3 .*6 of 7 files covered/))
+    await see(page.getByText(/Epoch 4 .*6 of 7 files covered/))
   }
   stage = "inventory and focus"
   const long = "x".repeat(145) + ".txt"
@@ -717,7 +763,7 @@ try {
   await unlock()
   await see(page.locator(".inventory .file-entry").nth(7))
   assert.equal(await page.locator(".inventory .file-entry").count(), 8)
-  if(live) await see(page.getByText(/Epoch 3 .*6 of 8 files covered/))
+  if(live) await see(page.getByText(/Epoch 4 .*6 of 8 files covered/))
   stage = "clear queued files when changing destination"
   await choose([sample("Pending.txt", "pending")])
   await see(button("Import 1 file"))

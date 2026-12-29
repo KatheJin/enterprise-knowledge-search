@@ -125,6 +125,52 @@ def race(builder, cmd):
 @pytest.mark.postgres
 @pytest.mark.skipif(os.getenv("GITHUB_ACTIONS") != "true", reason="Disposable CI runner only")
 class TestSaved:
+    def test_authorized_counts_and_stale_controls(self, lab, auth):
+        source, builder, files, put, _, cmd = lab
+
+        def counts(live, coverage, published, total=0):
+            snap = saved.state(source)
+            assert tuple(snap[k] for k in ("current_count", "coverage", "published", "total")) == (
+                live,
+                coverage,
+                published,
+                total,
+            )
+
+        counts(0, 0, 0)
+        put()
+        counts(1, 0, 0)
+        for action in ("create", "advance", "publish"):
+            cmd(action)
+        counts(1, 1, 1)
+        stale = cmd("create", execute=False)
+        put("Other.txt")
+        counts(2, 1, 1)
+        with pytest.raises(InvalidBuild):
+            builder.execute(stale)
+        cmd("create")
+        counts(2, 1, 1, 2)
+        cmd("advance")
+        cmd("publish")
+        counts(2, 2, 2)
+        put(data=b"version two")
+        counts(2, 1, 2)
+        for i, doc in enumerate(sorted(source.load(source.stamp()), key=lambda d: d.name)):
+            with source.read() as db:
+                guard = db.scalar(text("SELECT library.file_guard()"))
+            CorpusService(auth).remove_file(
+                files.actor,
+                source.actor,
+                source.corpus,
+                files.source,
+                doc.document,
+                doc.version,
+                guard,
+            )
+            counts(1 - i, 1 - i, 2)
+        with pytest.raises(InvalidBuild):
+            cmd("create")
+
     def test_recover_fence_ack_and_competing_publishers(self, lab, monkeypatch, capfd):
         source, builder, _, put, owner, cmd = lab
         for i in range(10):

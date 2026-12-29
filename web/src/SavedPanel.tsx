@@ -23,6 +23,8 @@ type Index = {
   candidate: string | null
   stale: boolean
   coverage: number
+  current_count: number
+  published: number
   total: number
   processed: number
   chunks: number
@@ -41,9 +43,8 @@ export function SavedPanel({
   busy,
   run,
   send,
-  count,
   revision,
-}: Omit<FileProps, "close"> & { count: number; revision?: string }) {
+}: Omit<FileProps, "close"> & { revision?: string }) {
   const [data, setData] = useState<Index>()
   const [review, setReview] = useState<IndexCommand>()
   const [warning, setWarning] = useState("")
@@ -64,6 +65,9 @@ export function SavedPanel({
       signal,
     )
     if (signal.aborted || ticket !== seq.current) throw new Error("Closed")
+    if (result.enabled && (!Number.isSafeInteger(result.current_count) ||
+        !Number.isSafeInteger(result.coverage) || result.coverage < 0 ||
+        result.coverage > result.current_count)) throw new Error("Invalid coverage")
     setData(result)
     setReview(undefined)
     return result
@@ -71,14 +75,18 @@ export function SavedPanel({
   useEffect(() => {
     const controller = new AbortController()
     active.current = controller
+    setData(undefined)
+    setReview(undefined)
+    setWarning("")
+    const ticket = seq.current + 1
     void read().catch(() => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && ticket === seq.current) {
         setData(undefined)
         setWarning("Saved index status unavailable.")
       }
     })
     return () => controller.abort()
-  }, [id, session.token, count, revision])
+  }, [id, session.token, revision])
 
   function execute(first?: IndexCommand, continuous = false) {
     if (busy || pending.current || active.current.signal.aborted) return
@@ -173,8 +181,9 @@ export function SavedPanel({
         <>
           <p>
             Epoch {data.epoch} · {data.active ? "Serving " + short(data.active) : "Unpublished"} ·{" "}
-            {data.coverage} of {count} files covered
+            {data.coverage} of {data.current_count} files covered
           </p>
+          <small>{data.published} files in the published snapshot</small>
           {data.stale && (
             <p className="coverage">Index stale. Search includes only current, covered files.</p>
           )}
@@ -196,7 +205,7 @@ export function SavedPanel({
           )}
           <div className="saved-actions">
             {!job && (
-              <button disabled={!!busy || !count} onClick={() => perform("create")}>
+              <button disabled={!!busy || !data.current_count} onClick={() => perform("create")}>
                 Create saved index
               </button>
             )}
