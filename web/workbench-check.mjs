@@ -413,12 +413,17 @@ try {
     await click("Extract quotes")
     await see(page.getByText(/Not enough supporting evidence/))
   } else {
-    stage = "local model response fixture"
-    await page.getByLabel("Vectors", { exact: true }).selectOption("local-dense-v1")
+    stage = "select the simulated dense model"
+    const vectors = page.getByRole("combobox", { name: "Vectors", exact: true })
+    await vectors.selectOption("local-dense-v1")
+    assert.equal(await vectors.inputValue(), "local-dense-v1")
+    stage = "submit the simulated question"
     await click("Ask AI")
-    await shown("Generated answer")
+    stage = "render simulated answer and citation"
+    await see(page.getByRole("heading", { name: "Generated answer", exact: true }))
     await shown("Refer to the guide.")
     await shot("answer")
+    stage = "open simulated citation"
     await click("Open citation 1")
     await see(page.locator("article mark"))
     await click("Back to results")
@@ -429,12 +434,19 @@ try {
     control.slowAnswer = false
     await page.waitForTimeout(750)
     assert.equal(await page.locator(".claim").count(), 0)
-    for (const [reason, text] of [["model_missing",/model is missing/],["model_offline",/service offline/],["model_memory",/Not enough memory/],["citation_invalid",/citation could not/]]) {
+    for (const [reason, text] of [
+      ["model_missing", /model is missing/],
+      ["model_offline", /service offline/],
+      ["model_memory", /Not enough memory/],
+      ["citation_invalid", /citation could not/],
+    ]) {
+      stage = "model feedback " + reason
       control.reason = reason
       await click("Ask AI")
       await see(page.getByRole("alert").filter({hasText:text}))
     }
     control.reason = ""
+    stage = "remove simulated revoked answers"
     control.deny = true
     await click("Ask AI")
     await see(page.getByRole("alert"))

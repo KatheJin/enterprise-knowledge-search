@@ -217,6 +217,7 @@ export function PassageSearch({ corpus, token, expire }: Props) {
             <label>
               Vectors
               <select
+                aria-label="Vectors"
                 value={profile}
                 disabled={!!busy || !cap}
                 onChange={(e) => {
